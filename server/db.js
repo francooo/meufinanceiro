@@ -262,6 +262,25 @@ export async function migrate() {
     `);
     await runOnce(client, "installment_groups_v1", backfillInstallmentGroups);
 
+    /* Cadastro de formas de pagamento por conta. Antes elas existiam so como
+       texto nos gastos, mais uma lista fixa no codigo com os cartoes de uma
+       pessoa so. Arquivar nao apaga: some dos seletores, os gastos ficam. */
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS payment_methods (
+        user_email  TEXT NOT NULL,
+        id          TEXT NOT NULL,
+        name        TEXT NOT NULL,
+        kind        TEXT NOT NULL DEFAULT 'other',
+        last_digits TEXT DEFAULT NULL,
+        archived_at TIMESTAMPTZ DEFAULT NULL,
+        order_index INTEGER DEFAULT NULL,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (user_email, id)
+      );
+    `);
+    await client.query("CREATE UNIQUE INDEX IF NOT EXISTS payment_methods_user_name_idx ON payment_methods (user_email, lower(name))");
+    await runOnce(client, "payment_methods_v1", seedPaymentMethods);
+
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -330,6 +349,124 @@ async function runOnce(client, id, fn) {
   if (rowCount > 0) return;
   await fn(client);
   await client.query("INSERT INTO app_migrations (id) VALUES ($1)", [id]);
+}
+
+/* ---------- formas de pagamento ---------- */
+
+/* Os cartoes que vinham fixos no codigo quando o app era de uma pessoa so. */
+const OLD_FIXED_CARDS = ["Cartão Nubank Fran", "Cartão Nubank Andrews", "Cartão Sams", "Cartão Renner"];
+export const PAYMENT_KINDS = ["pix", "card", "cash", "debit", "other"];
+
+export function guessPaymentKind(name) {
+  const n = String(name || "").toLowerCase();
+  if (/\bpix\b/.test(n)) return "pix";
+  if (/cart[aã]o|cr[eé]dito|card/.test(n)) return "card";
+  if (/dinheiro|esp[eé]cie/.test(n)) return "cash";
+  if (/d[eé]bito|boleto|transfer/.test(n)) return "debit";
+  return "other";
+}
+
+/* Cada conta recebe no cadastro as formas que ja usou (gastos, saldos de
+   cartao e fechamentos). Quem usava os cartoes da antiga lista fixa recebe os
+   quatro, para nada sumir do seletor. "Pix" nao entra: continua fixo no app. */
+async function seedPaymentMethods(client) {
+  const { rows } = await client.query(`
+    SELECT user_email, payment_method AS name FROM expenses WHERE payment_method IS NOT NULL AND payment_method <> ''
+    UNION SELECT user_email, payment_method FROM cards WHERE payment_method IS NOT NULL AND payment_method <> ''
+    UNION SELECT user_email, card_name FROM card_closings WHERE card_name IS NOT NULL AND card_name <> ''`);
+  const byUser = new Map();
+  for (const r of rows) {
+    if (!byUser.has(r.user_email)) byUser.set(r.user_email, new Set());
+    byUser.get(r.user_email).add(r.name.trim());
+  }
+  for (const [u, names] of byUser) {
+    if (OLD_FIXED_CARDS.some((c) => names.has(c))) for (const c of OLD_FIXED_CARDS) names.add(c);
+    names.delete("Pix");
+    const { rows: cards } = await client.query("SELECT payment_method, last_digits FROM cards WHERE user_email = $1", [u]);
+    const digits = new Map(cards.map((c) => [c.payment_method, c.last_digits]));
+    let order = 0;
+    for (const name of [...names].sort((a, b) => a.localeCompare(b, "pt-BR"))) {
+      await client.query(
+        `INSERT INTO payment_methods (user_email, id, name, kind, last_digits, order_index)
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+        [u, randomUUID(), cut(name, T.short), guessPaymentKind(name), digits.get(name) || null, order++]
+      );
+    }
+  }
+}
+
+export class ConflictError extends Error {}
+
+export async function getPaymentMethodRegistry(email) {
+  const { rows } = await pool.query(
+    `SELECT id, name, kind, last_digits AS "lastDigits", archived_at IS NOT NULL AS archived
+       FROM payment_methods WHERE user_email = $1
+      ORDER BY archived_at IS NOT NULL, order_index NULLS LAST, lower(name)`,
+    [normalizeEmail(email)]
+  );
+  return rows;
+}
+
+/* Cria uma forma. O mesmo nome (sem diferenciar maiusculas) arquivado volta a
+   valer; ativo e conflito. */
+export async function createPaymentMethod(email, { id, name, kind, lastDigits }) {
+  const u = normalizeEmail(email);
+  const clean = cut(String(name || "").trim(), T.short);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows: same } = await client.query(
+      "SELECT id, archived_at FROM payment_methods WHERE user_email = $1 AND lower(name) = lower($2)",
+      [u, clean]
+    );
+    if (same[0] && !same[0].archived_at) throw new ConflictError("Já existe uma forma de pagamento com esse nome.");
+    if (same[0]) {
+      await client.query("UPDATE payment_methods SET archived_at = NULL WHERE user_email = $1 AND id = $2", [u, same[0].id]);
+      return same[0].id;
+    }
+    const { rows: max } = await client.query("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM payment_methods WHERE user_email = $1", [u]);
+    const newId = id || randomUUID();
+    await client.query(
+      `INSERT INTO payment_methods (user_email, id, name, kind, last_digits, order_index) VALUES ($1, $2, $3, $4, $5, $6)`,
+      [u, newId, clean, PAYMENT_KINDS.includes(kind) ? kind : guessPaymentKind(clean), lastDigitsOf(lastDigits), max[0].n]
+    );
+    return newId;
+  });
+}
+
+/* Renomeia, troca o tipo, o final do cartao ou arquiva. Renomear leva o nome
+   novo para os gastos, os saldos de cartao e os fechamentos que usavam o antigo. */
+export async function updatePaymentMethod(email, id, { name, kind, lastDigits, archived }) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows } = await client.query("SELECT name FROM payment_methods WHERE user_email = $1 AND id = $2", [u, id]);
+    if (rows.length === 0) throw new NotFoundError("Forma de pagamento não encontrada.");
+    const oldName = rows[0].name;
+    if (typeof name === "string" && name.trim() && name.trim() !== oldName) {
+      const newName = cut(name.trim(), T.short);
+      const { rowCount: clash } = await client.query(
+        "SELECT 1 FROM payment_methods WHERE user_email = $1 AND lower(name) = lower($2) AND id <> $3",
+        [u, newName, id]
+      );
+      if (clash > 0) throw new ConflictError("Já existe uma forma de pagamento com esse nome.");
+      await client.query("UPDATE payment_methods SET name = $3 WHERE user_email = $1 AND id = $2", [u, id, newName]);
+      await client.query("UPDATE expenses SET payment_method = $3 WHERE user_email = $1 AND payment_method = $2", [u, oldName, newName]);
+      await client.query("UPDATE cards SET payment_method = $3 WHERE user_email = $1 AND payment_method = $2", [u, oldName, newName]);
+      await client.query("UPDATE card_closings SET card_name = $3 WHERE user_email = $1 AND card_name = $2", [u, oldName, newName]);
+    }
+    if (PAYMENT_KINDS.includes(kind)) {
+      await client.query("UPDATE payment_methods SET kind = $3 WHERE user_email = $1 AND id = $2", [u, id, kind]);
+    }
+    if (lastDigits !== undefined) {
+      await client.query("UPDATE payment_methods SET last_digits = $3 WHERE user_email = $1 AND id = $2", [u, id, lastDigitsOf(lastDigits)]);
+    }
+    if (typeof archived === "boolean") {
+      await client.query(
+        `UPDATE payment_methods SET archived_at = ${archived ? "COALESCE(archived_at, now())" : "NULL"} WHERE user_email = $1 AND id = $2`,
+        [u, id]
+      );
+    }
+  });
 }
 
 /* ---------- parcelas ----------
@@ -606,6 +743,7 @@ export async function deleteUserData(email) {
       await client.query(`DELETE FROM ${table} WHERE user_email = $1`, [u]);
     }
     await client.query("DELETE FROM installment_skips WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM payment_methods WHERE user_email = $1", [u]);
     await client.query("DELETE FROM pairing_codes WHERE lower(email) = $1", [u]);
     await client.query("DELETE FROM users WHERE email = $1", [u]);
     await client.query("COMMIT");
@@ -777,14 +915,24 @@ export async function getCategories(email) {
   return rows.map((r) => r.category);
 }
 
+/* Os nomes que os seletores mostram: o cadastro ativo, na ordem dele, e depois
+   os nomes usados em gastos que nunca foram cadastrados. Os arquivados ficam de
+   fora (o gasto antigo continua com o nome). Lista de textos: o app antigo do
+   celular le exatamente isto. */
 export async function getPaymentMethods(email) {
+  const u = normalizeEmail(email);
+  const registry = await getPaymentMethodRegistry(u);
+  const known = new Set(registry.map((r) => r.name.toLowerCase()));
   const { rows } = await pool.query(
     `SELECT DISTINCT payment_method FROM expenses
      WHERE user_email = $1 AND payment_method IS NOT NULL AND payment_method <> ''
      ORDER BY payment_method`,
-    [normalizeEmail(email)]
+    [u]
   );
-  return rows.map((r) => r.payment_method);
+  return [
+    ...registry.filter((r) => !r.archived).map((r) => r.name),
+    ...rows.map((r) => r.payment_method).filter((n) => !known.has(n.toLowerCase())),
+  ];
 }
 
 export class NotFoundError extends Error {}

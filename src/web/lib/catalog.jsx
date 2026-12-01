@@ -21,7 +21,9 @@ export const FALLBACK = { color: "#64748B", icon: Tag };
 export const catMeta = (n) => CATS.find((c) => c.name === n) || { name: n, ...FALLBACK };
 
 export const CARTOES_CATEGORY = "Cartões / Financeiro";
-export const PAYMENT_METHODS = ["Pix", "Cartão Nubank Fran", "Cartão Nubank Andrews", "Cartão Sams", "Cartão Renner"];
+/* Só o Pix vem pronto. Cartões e contas são do cadastro de cada conta
+   (Configurações > Formas de pagamento, GET /api/payment-methods). */
+export const PAYMENT_METHODS = ["Pix"];
 export const PAYMENT_METHOD_FALLBACK = "Sem forma de pagamento";
 
 /* ícones de marca (fonte: simple-icons.org, cores oficiais das marcas) */
@@ -47,15 +49,17 @@ export function SamsClubIcon({ size = 16, className }) {
   );
 }
 
-const PAYMENT_METHOD_META = {
-  Pix: { icon: PixIcon, color: "#77B6A8" },
-  "Cartão Nubank Fran": { icon: NubankIcon, color: "#820AD1" },
-  "Cartão Nubank Andrews": { icon: NubankIcon, color: "#820AD1" },
-  "Cartão Sams": { icon: SamsClubIcon, color: "#0067A0" },
-  "Cartão Renner": { icon: Shirt, color: "#E4002B" },
-};
+/* Ícone pela marca que aparece no nome da forma ("Cartão Nubank da Ana" usa o
+   do Nubank); sem marca conhecida, o cartão genérico. */
+const PAYMENT_BRANDS = [
+  [/\bpix\b/i, { icon: PixIcon, color: "#77B6A8" }],
+  [/nubank/i, { icon: NubankIcon, color: "#820AD1" }],
+  [/sam'?s/i, { icon: SamsClubIcon, color: "#0067A0" }],
+  [/renner/i, { icon: Shirt, color: "#E4002B" }],
+];
 const PAYMENT_METHOD_FALLBACK_META = { icon: CreditCard, color: "#64748B" };
-export const paymentMethodMeta = (name) => PAYMENT_METHOD_META[name] || PAYMENT_METHOD_FALLBACK_META;
+export const paymentMethodMeta = (name) =>
+  PAYMENT_BRANDS.find(([re]) => re.test(String(name || "")))?.[1] || PAYMENT_METHOD_FALLBACK_META;
 
 /* lista completa: as formas fixas primeiro, as criadas pelo usuário depois */
 export const allPaymentMethods = (extra = []) => [

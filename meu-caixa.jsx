@@ -22,6 +22,7 @@ import Dividas from "./src/web/screens/Dividas.jsx";
 import { CartoesSaldos, CartoesFechamentos } from "./src/web/screens/Cartoes.jsx";
 import { Desejos, ListaCompras } from "./src/web/screens/Listas.jsx";
 import Parcelados from "./src/web/screens/Parcelados.jsx";
+import PaymentMethodsPanel from "./src/web/screens/PaymentMethodsPanel.jsx";
 import { installmentChanges } from "./src/web/lib/installments.js";
 import { doneDateForMonth, wishesForMonth } from "./src/web/lib/wishes.js";
 import {
@@ -144,6 +145,40 @@ const store = {
       throw new Error(err.error || "Falha ao criar o mês.");
     }
     return res.json();
+  },
+  /* Cadastro de formas de pagamento (Configurações). */
+  async loadPaymentRegistry() {
+    try {
+      const res = await apiFetch("/api/payment-methods");
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data.registry) ? data.registry : [];
+    } catch {
+      return [];
+    }
+  },
+  async createPaymentMethod(body) {
+    const res = await apiFetch("/api/payment-methods", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Não foi possível criar a forma de pagamento.");
+    }
+    return res.json();
+  },
+  async updatePaymentMethod(id, changes) {
+    const res = await apiFetch(`/api/payment-methods/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Não foi possível salvar a forma de pagamento.");
+    }
   },
   async loadPaymentMethods() {
     try {
@@ -292,6 +327,7 @@ export default function App() {
   // Fechamento de cartão é preso ao mês (como expenses), não global.
   const [cardClosings, setCardClosings] = useState([]);
   const [savedPaymentMethods, setSavedPaymentMethods] = useState([]);
+  const [paymentRegistry, setPaymentRegistry] = useState([]);
   const [savedCategories, setSavedCategories] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -484,6 +520,7 @@ export default function App() {
         setCards(await store.loadCards());
         setCardClosings(await store.loadCardClosings(initialMonth));
         setSavedPaymentMethods(await store.loadPaymentMethods());
+        setPaymentRegistry(await store.loadPaymentRegistry());
         setSavedCategories(await store.loadCategories());
         setLoaded(true);
       } else {
@@ -815,9 +852,40 @@ export default function App() {
     return allPaymentMethods(extraPaymentMethods).some((p) => !taken.has(p));
   }, [cards, extraPaymentMethods]);
 
+  /* Formas de pagamento: o cadastro manda nos seletores de todos os meses. */
+  const reloadPaymentMethods = async () => {
+    const [methods, registry] = await Promise.all([store.loadPaymentMethods(), store.loadPaymentRegistry()]);
+    setSavedPaymentMethods(methods);
+    setPaymentRegistry(registry);
+  };
+  const createPaymentMethod = async (body) => {
+    await store.createPaymentMethod(body);
+    await reloadPaymentMethods();
+  };
+  const updatePaymentMethod = async (id, changes) => {
+    const before = paymentRegistry.find((r) => r.id === id);
+    await store.updatePaymentMethod(id, changes);
+    // renomear trocou o nome nos gastos, saldos e fechamentos do servidor: recarrega o que está na tela
+    if (changes.name && before && changes.name !== before.name) {
+      const [data, closings, cardList] = await Promise.all([store.load(month), store.loadCardClosings(month), store.loadCards()]);
+      if (data && Array.isArray(data.expenses)) {
+        setExpenses(data.expenses);
+        setIncomes(Array.isArray(data.incomes) ? data.incomes : []);
+      }
+      if (Array.isArray(closings)) setCardClosings(closings);
+      if (Array.isArray(cardList)) setCards(cardList);
+    }
+    await reloadPaymentMethods();
+  };
+
   /* CRUD */
   const saveEntry = (mode, data, id, scope) => {
     if (mode === "expense") {
+      // forma nova digitada no gasto ("Adicionar forma"): entra no cadastro
+      const typed = (data.paymentMethod || "").trim();
+      if (typed && !allPaymentMethods(extraPaymentMethods).some((p) => p.toLowerCase() === typed.toLowerCase())) {
+        store.createPaymentMethod({ name: typed }).then(reloadPaymentMethods).catch(() => {});
+      }
       const current = id ? expenses.find((e) => e.id === id) : null;
       const changes = current ? installmentChanges(current, data) : null;
       // parcela de uma compra com algo mudado: pergunta se vale para as próximas
@@ -1291,7 +1359,13 @@ export default function App() {
             {tab === "config" && (
               <>
                 <PageHeader title="Configurações" subtitle="Sua conta e o app do celular" />
-                <SettingsSection email={email} onPair={() => setModal({ mode: "pair" })} onLogout={handleLogout} onDeleteAccount={deleteAccount} />
+                <SettingsSection
+                  email={email}
+                  onPair={() => setModal({ mode: "pair" })}
+                  onLogout={handleLogout}
+                  onDeleteAccount={deleteAccount}
+                  paymentPanel={<PaymentMethodsPanel registry={paymentRegistry} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} />}
+                />
               </>
             )}
           </main>
@@ -1976,7 +2050,7 @@ function DeleteAccountDialog({ email, onClose, onConfirm }) {
   );
 }
 
-function SettingsSection({ email, onPair, onLogout, onDeleteAccount }) {
+function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel }) {
   const [deleting, setDeleting] = useState(false);
   return (
     <div className="grid gap-4 max-w-3xl">
@@ -1992,6 +2066,7 @@ function SettingsSection({ email, onPair, onLogout, onDeleteAccount }) {
           </div>
         </div>
       </Panel>
+      {paymentPanel}
       <Panel>
         <h2 className="font-display font-semibold text-[22px] mb-1 text-heading">Celular</h2>
         <p className="text-sm text-muted mb-4">Gere um código para entrar no app do celular sem precisar do login do Google.</p>

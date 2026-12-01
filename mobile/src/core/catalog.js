@@ -25,13 +25,9 @@ export const allCategories = (extra = []) => [
 ];
 
 export const CARTOES_CATEGORY = "Cartões / Financeiro";
-export const PAYMENT_METHODS = [
-  "Pix",
-  "Cartão Nubank Fran",
-  "Cartão Nubank Andrews",
-  "Cartão Sams",
-  "Cartão Renner",
-];
+/* Só o Pix vem pronto. Cartões e contas são do cadastro de cada conta
+   (GET /api/payment-methods, que já devolve os nomes em `methods`). */
+export const PAYMENT_METHODS = ["Pix"];
 export const PAYMENT_METHOD_FALLBACK = "Sem forma de pagamento";
 
 export const allPaymentMethods = (extra = []) => [
