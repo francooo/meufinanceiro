@@ -82,4 +82,41 @@ Cada bloco abaixo corresponde a um PR do site. Ao terminar tudo, gerar a build *
 
 ---
 
+## Bloco 2: tag "Prioridade" no gasto
+
+### O que mudou no servidor (pronto)
+
+**Campo novo no gasto: `priority` (booleano).**
+- Vem em `GET /api/data` e é aceito em `PUT /api/data` e `POST /api/expenses`.
+- Vale só no mês: `createMonth` e as parcelas levadas aos meses seguintes nascem com `priority: false`.
+- Se o `PUT /api/data` chegar sem o campo (app 1.3.0), o servidor mantém o valor que a linha tinha. Mandar `false` desmarca.
+
+### O que fazer no celular
+
+1. **Ordem: já feita.** `byOrderThenValue` em `mobile/src/core/gastos.js` põe a prioridade **ainda não paga** no topo do grupo, como na web (`src/web/lib/catalog.jsx`). Paga, ela volta à ordem normal. Teste em `mobile/test/core.test.mjs`.
+
+2. **Linha do gasto** (`mobile/src/ui/Row.jsx`, bloco do título ~linha 42-51):
+   - badge "Prioridade" com ícone de bandeira (lucide `Flag`), tom coral;
+   - em tom neutro quando o gasto já foi pago.
+   - Web: `ExpenseRow` em `src/web/screens/Gastos.jsx`.
+
+3. **Menu "•••"** (`menuActions` em `GastosTab.jsx` ~linha 143): item "Marcar como prioridade" / "Tirar prioridade". O toggle troca `priority` no estado do mês e o autosave grava (web: `togglePriority` em `meu-caixa.jsx`).
+
+4. **Filtro:** `ToggleChip` "Só prioridades" na faixa de filtros, ao lado de "Ocultar pagos".
+   - É uma lente: não muda o total do topo.
+   - No resumo, acrescentar "· N prioridades" quando houver pendentes.
+   - Lógica dos filtros: `applyGastosFilters` em `mobile/src/core/gastos.js` (acrescentar `onlyPriority`).
+
+5. **Formulário** (`EntryModal.jsx`, modo expense): um switch "Prioridade para pagar", com a dica "Fica no topo da categoria e da visão geral até ser pago. Vale só neste mês."
+   - Enviar `priority` no objeto salvo.
+   - Não entra em "esta e as próximas", porque prioridade é decisão de cada mês.
+
+6. **Início, "Próximos 7 dias"** (`OverviewTab.jsx` e a lógica `buildUpcoming` em `mobile/src/core/upcoming.js`/`home.js`):
+   - gastos com prioridade e não pagos entram mesmo sem vencimento ou vencendo depois da semana, e ficam no topo;
+   - a linha mostra "Prioridade ·" em coral antes da categoria;
+   - sem vencimento, a data aparece como "—".
+   - Web: `UpcomingCard` em `meu-caixa.jsx`.
+
+---
+
 <!-- Os próximos blocos (Prioridade, Desejos por mês, Cadastro de formas de pagamento) são acrescentados aqui conforme forem feitos no site. -->

@@ -147,3 +147,15 @@ test("parcelas: só pergunta o escopo quando há próximas e algo do escopo mudo
   assert.equal(installmentChanges({ ...cur, installmentNumber: 4 }, { ...data, value: 280 }), null);
   assert.equal(installmentChanges({ ...cur, installmentGroup: null }, { ...data, value: 280 }), null);
 });
+
+/* ---------- prioridade (src/core/gastos.js) ---------- */
+import { byOrderThenValue } from "../src/core/gastos.js";
+
+test("prioridade: pendente vem primeiro no grupo; paga volta à ordem normal", () => {
+  const items = [
+    { id: "a", value: 500, order: 0 },
+    { id: "b", value: 100, order: 1, priority: true },
+    { id: "c", value: 900, order: 2, priority: true, paidAt: "2030-12-01" },
+  ];
+  assert.deepEqual([...items].sort(byOrderThenValue).map((e) => e.id), ["b", "a", "c"]);
+});

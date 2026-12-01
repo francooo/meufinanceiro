@@ -3,7 +3,7 @@
    Todos preservam os campos e regras da versão anterior. */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Briefcase, CircleDot, CreditCard, Info, Landmark, Package, Repeat, ShoppingCart, BarChart3, UtensilsCrossed, X } from "lucide-react";
-import { Button, IconBubble } from "../ui/core.jsx";
+import { Button, IconBubble, Switch } from "../ui/core.jsx";
 import { CategoryChips, DateInput, Field, Modal, ModalFooter, MoneyInput, MoreOptions, OptionCards, PaymentSelect, Segmented, TextArea, TextInput } from "../ui/form.jsx";
 import { allPaymentMethods, CATS, FALLBACK, paymentMethodMeta, SERASA_CATS } from "../lib/catalog.jsx";
 import { amountToInput, fmt, formatDateBR, monthLabel, parseAmount, todayISO } from "../lib/format.js";
@@ -69,6 +69,7 @@ export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extr
   const [installmentTotal, setInstallmentTotal] = useState(String(item?.installmentTotal || 2));
   const [purchaseTotal, setPurchaseTotal] = useState(item?.purchaseTotal ? amountToInput(item.purchaseTotal) : "");
   const [origins, setOrigins] = useState(() => [item?.paidWithCltPj && "cltPj", item?.paidWithVoucher && "va"].filter(Boolean));
+  const [priority, setPriority] = useState(!!item?.priority);
   const [moveTarget, setMoveTarget] = useState("");
   const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState("");
@@ -102,6 +103,7 @@ export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extr
         paidWithVoucher: origins.includes("va"),
         paidWithCltPj: origins.includes("cltPj"),
         paymentMethod: paymentMethod.trim() || null,
+        priority,
       },
       item?.id
     );
@@ -146,6 +148,9 @@ export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extr
       </div>
       <Field label="Observação" optional>
         <TextArea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Adicione uma observação" />
+      </Field>
+      <Field label="Prioridade" hint="Fica no topo da categoria e da visão geral até ser pago. Vale só neste mês.">
+        <Switch checked={priority} onChange={setPriority} label="Prioridade para pagar" />
       </Field>
       <RepeatFields
         repeatMode={repeatMode}

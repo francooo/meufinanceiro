@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import {
   CATS, catMeta, PAYMENT_METHODS, PAYMENT_METHOD_FALLBACK, allPaymentMethods,
-  SERASA_CATS, serasaCatMeta, cardChargeOf,
+  SERASA_CATS, serasaCatMeta, cardChargeOf, byOrderThenValue,
 } from "./src/web/lib/catalog.jsx";
 import {
   setHideValues as applyHideValues, fmt, todayISO, addDaysISO, formatDayMonth,
@@ -694,12 +694,7 @@ export default function App() {
       .map(([name, items]) => ({
         name,
         ...catMeta(name),
-        items: [...items].sort((a, b) => {
-          if (a.order != null && b.order != null) return a.order - b.order;
-          if (a.order != null) return -1;
-          if (b.order != null) return 1;
-          return (b.value || 0) - (a.value || 0);
-        }),
+        items: [...items].sort(byOrderThenValue),
         subtotal: items.reduce((s, i) => s + (Number(i.value) || 0), 0),
       }))
       .sort((a, b) => b.subtotal - a.subtotal);
@@ -749,12 +744,7 @@ export default function App() {
       .map(([name, items]) => ({
         name,
         ...serasaCatMeta(name),
-        items: [...items].sort((a, b) => {
-          if (a.order != null && b.order != null) return a.order - b.order;
-          if (a.order != null) return -1;
-          if (b.order != null) return 1;
-          return (b.value || 0) - (a.value || 0);
-        }),
+        items: [...items].sort(byOrderThenValue),
         subtotal: items.reduce((s2, i) => s2 + (Number(i.value) || 0), 0),
       }))
       .sort((a, b) => b.subtotal - a.subtotal);
@@ -899,6 +889,9 @@ export default function App() {
         : [...prev, { id: uid(), createdAt: new Date().toISOString(), ...data }]
     );
     setModal(null);
+  };
+  const togglePriority = (item) => {
+    setExpenses((prev) => prev.map((e) => (e.id === item.id ? { ...e, priority: !e.priority } : e)));
   };
   const togglePaid = (id) => {
     setExpenses((prev) =>
@@ -1192,6 +1185,7 @@ export default function App() {
                 onEdit={(item) => setModal({ mode: "expense", item })}
                 onDelete={askDelete("expense")}
                 onTogglePaid={markExpensePaid}
+                onTogglePriority={togglePriority}
                 onMove={moveExpense}
                 onMovePaymentMethod={moveExpensePaymentMethod}
                 highlightId={highlightId}
@@ -2193,21 +2187,24 @@ function UpcomingCard({ expenses, incomes, onGo }) {
         subtitle: ["Recebimento", i.cltPjIncome ? "CLT/PJ" : i.voucherIncome ? "Vale alimentação" : null].filter(Boolean).join(" · "),
         value: i.value,
       }));
+    // prioridade pendente entra mesmo sem vencimento ou vencendo depois da semana
     const exp = expenses
-      .filter((e) => !e.paidAt && e.dueDate && e.dueDate <= limit)
+      .filter((e) => !e.paidAt && ((e.dueDate && e.dueDate <= limit) || e.priority))
       .map((e) => ({
         kind: "expense",
         id: e.id,
-        date: e.dueDate,
-        overdue: e.dueDate < today,
+        date: e.dueDate || "",
+        overdue: !!e.dueDate && e.dueDate < today,
+        priority: !!e.priority,
         title: e.description,
         subtitle: e.category,
         category: e.category,
         value: e.value,
       }));
-    const overdue = exp.filter((x) => x.overdue).sort(byDate);
-    const upcoming = [...inc, ...exp.filter((x) => !x.overdue)].sort(byDate);
-    return [...overdue, ...upcoming].slice(0, 5);
+    const priority = exp.filter((x) => x.priority).sort(byDate);
+    const overdue = exp.filter((x) => !x.priority && x.overdue).sort(byDate);
+    const upcoming = [...inc, ...exp.filter((x) => !x.priority && !x.overdue)].sort(byDate);
+    return [...priority, ...overdue, ...upcoming].slice(0, 5);
   }, [expenses, incomes]);
 
   return (
@@ -2229,7 +2226,7 @@ function UpcomingCard({ expenses, incomes, onGo }) {
                   className={"w-[52px] shrink-0 text-[13px] sm:text-[14px] " + (it.overdue ? "font-medium" : "text-muted")}
                   style={it.overdue ? { color: EXPENSE_RED } : undefined}
                 >
-                  {formatDayMonth(it.date)}
+                  {it.date ? formatDayMonth(it.date) : "—"}
                 </span>
                 <span className="hidden sm:block relative z-10 h-3.5 w-3.5 shrink-0 rounded-full ring-4 ring-surface" style={{ background: dot }} />
                 <span
@@ -2243,6 +2240,7 @@ function UpcomingCard({ expenses, incomes, onGo }) {
                     {it.title}
                   </p>
                   <p className="text-[13px] text-muted truncate">
+                    {it.priority ? <span className="font-medium text-coral">Prioridade · </span> : null}
                     {it.overdue ? <span style={{ color: EXPENSE_RED }}>Vencido · </span> : null}
                     {it.subtitle}
                   </p>

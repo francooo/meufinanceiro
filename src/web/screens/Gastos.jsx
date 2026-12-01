@@ -1,7 +1,7 @@
 /* Lançamentos — Gastos (references/gastos.jpg, gastos-vazio.jpg, gasto-pago.jpg). */
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, Check, ChevronDown, CreditCard, Pencil, Plus, ReceiptText, Repeat, Trash2 } from "lucide-react";
-import { ActionMenu, Button, Checkbox, EmptyState, IconAction, IconBubble, Meter, PageHeader, Panel, Popover, SelectMenu, StatusPill, Switch } from "../ui/core.jsx";
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, Check, ChevronDown, CreditCard, Flag, Pencil, Plus, ReceiptText, Repeat, Trash2 } from "lucide-react";
+import { ActionMenu, Button, Checkbox, Chip, EmptyState, IconAction, IconBubble, Meter, PageHeader, Panel, Popover, SelectMenu, StatusPill, Switch } from "../ui/core.jsx";
 import { DateInput } from "../ui/form.jsx";
 import { allPaymentMethods, CARTOES_CATEGORY, groupByPaymentMethod, PAYMENT_METHOD_FALLBACK, paymentMethodMeta, sortByValueSort } from "../lib/catalog.jsx";
 import { fmt, formatDayMonth } from "../lib/format.js";
@@ -21,7 +21,7 @@ function expenseMeta(e) {
   return parts.join(" · ");
 }
 
-function ExpenseRow({ e, meta, onEdit, onDelete, onTogglePaid, onMoveUp, onMoveDown, selecting, selected, onToggleSelect, highlight }) {
+function ExpenseRow({ e, meta, onEdit, onDelete, onTogglePaid, onTogglePriority, onMoveUp, onMoveDown, selecting, selected, onToggleSelect, highlight }) {
   const paid = !!e.paidAt;
   const muted = !e.value;
   const metaText = expenseMeta(e);
@@ -38,6 +38,11 @@ function ExpenseRow({ e, meta, onEdit, onDelete, onTogglePaid, onMoveUp, onMoveD
         <p className={"font-display text-[16px] sm:text-[17px] leading-tight flex items-center gap-1.5 " + (muted ? "text-muted" : "text-ink")}>
           <span className="truncate">{e.description}</span>
           {e.recurrent && <Repeat size={13} className="text-muted shrink-0" aria-label="Recorrente" />}
+          {e.priority && (
+            <Chip tone={paid ? "neutral" : "coral"} className="shrink-0 !px-2 !py-0.5 font-sans">
+              <Flag size={12} aria-hidden="true" /> Prioridade
+            </Chip>
+          )}
         </p>
         {(metaText || e.note) && (
           <p className="mt-0.5 text-[12px] sm:text-[13px] text-muted truncate">{[metaText, e.note].filter(Boolean).join(" · ")}</p>
@@ -59,6 +64,7 @@ function ExpenseRow({ e, meta, onEdit, onDelete, onTogglePaid, onMoveUp, onMoveD
         <IconAction icon={Pencil} label="Editar" onClick={onEdit} />
         <ActionMenu
           items={[
+            { label: e.priority ? "Tirar prioridade" : "Marcar como prioridade", icon: Flag, onClick: onTogglePriority },
             { label: "Mover para cima", icon: ArrowUp, onClick: onMoveUp, disabled: !onMoveUp },
             { label: "Mover para baixo", icon: ArrowDown, onClick: onMoveDown, disabled: !onMoveDown },
             { label: "Excluir", icon: Trash2, onClick: onDelete, danger: true },
@@ -70,7 +76,7 @@ function ExpenseRow({ e, meta, onEdit, onDelete, onTogglePaid, onMoveUp, onMoveD
 }
 
 export default function Gastos({
-  grouped, total, extraPaymentMethods = [], onAdd, onEdit, onDelete, onTogglePaid, onMove, onMovePaymentMethod,
+  grouped, total, extraPaymentMethods = [], onAdd, onEdit, onDelete, onTogglePaid, onTogglePriority, onMove, onMovePaymentMethod,
   selecting, isSelected, onToggleSelect, highlightId,
 }) {
   const [search, setSearch] = useState("");
@@ -79,15 +85,17 @@ export default function Gastos({
   const [dueDateTo, setDueDateTo] = useState("");
   const [valueSort, setValueSort] = useState("none");
   const [hidePaid, setHidePaid] = useState(false);
+  const [onlyPriority, setOnlyPriority] = useState(false);
   const [collapsed, setCollapsed] = useState(() => new Set());
 
   const query = search.trim().toLowerCase();
   const dueActive = dueDateFrom !== "" || dueDateTo !== "";
   const otherFiltersActive = query !== "" || paymentMethodFilter !== "" || dueActive || valueSort !== "none";
-  const filtersActive = otherFiltersActive || hidePaid;
+  const filtersActive = otherFiltersActive || hidePaid || onlyPriority;
 
   const allItems = useMemo(() => grouped.flatMap((g) => g.items), [grouped]);
   const pendingCount = allItems.filter((e) => !e.paidAt).length;
+  const priorityCount = allItems.filter((e) => e.priority && !e.paidAt).length;
 
   const clearFilters = () => {
     setSearch("");
@@ -96,6 +104,7 @@ export default function Gastos({
     setDueDateTo("");
     setValueSort("none");
     setHidePaid(false);
+    setOnlyPriority(false);
   };
 
   const applyCommonFilters = (list) => {
@@ -127,10 +136,19 @@ export default function Gastos({
         })
         .filter((g) => g.items.length > 0);
     }
+    // "Só prioridades" é uma lente como "ocultar pagos": não muda o total
+    if (onlyPriority) {
+      result = result
+        .map((g) => {
+          const items = g.items.filter((e) => e.priority);
+          return { ...g, items, subtotal: subtotalOf(items) };
+        })
+        .filter((g) => g.items.length > 0);
+    }
     if (valueSort !== "none") result = result.map((g) => ({ ...g, items: sortByValueSort(g.items, valueSort) }));
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [grouped, query, paymentMethodFilter, dueDateFrom, dueDateTo, valueSort, hidePaid]);
+  }, [grouped, query, paymentMethodFilter, dueDateFrom, dueDateTo, valueSort, hidePaid, onlyPriority]);
 
   // O total exibido nunca reflete "ocultar pagos": é só uma lente sobre o que falta pagar.
   const visibleTotal = useMemo(
@@ -175,6 +193,7 @@ export default function Gastos({
         onEdit={() => onEdit(e)}
         onDelete={() => onDelete(e)}
         onTogglePaid={() => onTogglePaid(e)}
+        onTogglePriority={() => onTogglePriority?.(e)}
         onMoveUp={!filtersActive && idx > 0 ? () => moveFor(e, "up") : undefined}
         onMoveDown={!filtersActive && idx < items.length - 1 ? () => moveFor(e, "down") : undefined}
       />
@@ -198,6 +217,7 @@ export default function Gastos({
             <SummaryMeta>
               {allItems.length} {allItems.length === 1 ? "lançamento" : "lançamentos"} · {pendingCount}{" "}
               {pendingCount === 1 ? "pendente" : "pendentes"}
+              {priorityCount > 0 && ` · ${priorityCount} ${priorityCount === 1 ? "prioridade" : "prioridades"}`}
             </SummaryMeta>
           </div>
           {bars.length > 0 && (
@@ -215,6 +235,7 @@ export default function Gastos({
           <SearchField value={search} onChange={setSearch} placeholder="Buscar gasto…" className="flex-1 min-w-[220px]" />
           <span className="hidden lg:block h-8 w-px bg-line mx-1" />
           <Switch checked={hidePaid} onChange={setHidePaid} label="Ocultar pagos" />
+          <Switch checked={onlyPriority} onChange={setOnlyPriority} label="Só prioridades" />
           <SelectMenu
             icon={CreditCard}
             label="Forma de pagamento"

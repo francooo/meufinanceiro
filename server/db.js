@@ -234,6 +234,8 @@ export async function migrate() {
       /* A compra parcelada: o mesmo id em todas as parcelas, de todos os meses.
          Nulo em gasto que nao e parcela. */
       `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS installment_group TEXT DEFAULT NULL`,
+      /* "Prioridade": vale so no mes; createMonth e as parcelas nao a copiam. */
+      `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS priority BOOLEAN NOT NULL DEFAULT false`,
     ];
     for (const sql of alters) await client.query(sql);
 
@@ -643,7 +645,7 @@ export async function getData(email, month) {
   const { rows: expenses } = await pool.query(
     `SELECT id, description, category, value, note, recurrent, paid_at AS "paidAt", due_date AS "dueDate",
             installment_total AS "installmentTotal", installment_number AS "installmentNumber",
-            purchase_total AS "purchaseTotal", installment_group AS "installmentGroup",
+            purchase_total AS "purchaseTotal", installment_group AS "installmentGroup", priority,
             order_index AS "order", paid_with_voucher AS "paidWithVoucher", paid_with_clt_pj AS "paidWithCltPj",
             payment_method AS "paymentMethod", created_at AS "createdAt"
      FROM expenses WHERE user_email = $1 AND month = $2 ORDER BY category, order_index NULLS LAST, description`,
@@ -670,8 +672,8 @@ export async function getData(email, month) {
 
 async function insertExpense(client, u, month, e) {
   await client.query(
-    `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, paid_at, due_date, installment_total, installment_number, purchase_total, order_index, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+    `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, paid_at, due_date, installment_total, installment_number, purchase_total, order_index, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group, priority)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
     [
       u,
       e.id,
@@ -692,6 +694,7 @@ async function insertExpense(client, u, month, e) {
       e.paymentMethod ? cut(e.paymentMethod, T.short) : null,
       e.createdAt || new Date().toISOString(),
       e.installmentTotal != null && e.installmentGroup ? cut(e.installmentGroup, MAX_ID_LENGTH) : null,
+      !!e.priority,
     ]
   );
 }
@@ -723,18 +726,21 @@ export async function replaceMonthData(email, month, expenses, incomes) {
   return inTransaction(async (client) => {
     await lockUser(client, u);
     await client.query("INSERT INTO months (user_email, month) VALUES ($1, $2) ON CONFLICT DO NOTHING", [u, month]);
-    const { rows: before } = await client.query(
-      `SELECT id, installment_group AS g, installment_number AS n FROM expenses
-        WHERE user_email = $1 AND month = $2 AND installment_group IS NOT NULL`,
+    const { rows: existing } = await client.query(
+      `SELECT id, installment_group AS g, installment_number AS n, priority FROM expenses
+        WHERE user_email = $1 AND month = $2`,
       [u, month]
     );
+    const before = existing.filter((r) => r.g != null);
     const previous = new Map(before.map((r) => [r.id, r.g]));
+    const priorityBefore = new Map(existing.map((r) => [r.id, r.priority]));
     await client.query("DELETE FROM expenses WHERE user_email = $1 AND month = $2", [u, month]);
     await client.query("DELETE FROM incomes WHERE user_email = $1 AND month = $2", [u, month]);
     const kept = new Set();
     for (const e of expenses) {
       const installmentGroup = groupOf(e, previous);
-      await insertExpense(client, u, month, { ...e, installmentGroup });
+      const priority = typeof e.priority === "boolean" ? e.priority : !!priorityBefore.get(e.id);
+      await insertExpense(client, u, month, { ...e, installmentGroup, priority });
       if (installmentGroup) kept.add(`${installmentGroup}|${e.installmentNumber}`);
     }
     for (const i of incomes) await insertIncome(client, u, month, i);
@@ -1121,8 +1127,8 @@ export async function createExpenseItem(email, month, e) {
   return inTransaction(async (client) => {
     await lockUser(client, u);
     const { rowCount } = await client.query(
-      `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, due_date, installment_total, installment_number, purchase_total, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+      `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, due_date, installment_total, installment_number, purchase_total, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group, priority)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
        ON CONFLICT (user_email, id) DO NOTHING`,
       [
         u, e.id, cut(e.description, T.title), e.category == null ? null : cut(e.category, T.short),
@@ -1130,7 +1136,7 @@ export async function createExpenseItem(email, month, e) {
         installmentTotal, installmentNumber,
         Number.isFinite(e.purchaseTotal) ? e.purchaseTotal : null,
         !!e.paidWithVoucher, !!e.paidWithCltPj, e.paymentMethod ? cut(e.paymentMethod, T.short) : null,
-        new Date().toISOString(), group ? cut(group, MAX_ID_LENGTH) : null,
+        new Date().toISOString(), group ? cut(group, MAX_ID_LENGTH) : null, e.priority === true,
       ]
     );
     if (rowCount === 0) return false;
