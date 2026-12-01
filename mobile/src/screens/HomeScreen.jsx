@@ -641,6 +641,11 @@ export default function HomeScreen({ email, onSignOut }) {
     setModal(null);
   };
 
+  /* Prioridade e decisao do mes: troca no estado e o autosave grava (web:
+     togglePriority em meu-caixa.jsx). */
+  const togglePriority = (item) =>
+    setExpenses((prev) => prev.map((e) => (e.id === item.id ? { ...e, priority: !e.priority } : e)));
+
   const togglePaid = (mode, id) =>
     setterFor(mode)((prev) =>
       prev.map((e) => (e.id === id ? { ...e, paidAt: e.paidAt ? null : todayISO() } : e))
@@ -839,6 +844,7 @@ export default function HomeScreen({ email, onSignOut }) {
       onEdit={guard((e) => setModal({ mode: "expense", item: e }))}
       onDelete={guard((e) => setConfirming({ mode: "expense", item: e }))}
       onTogglePaid={guard((e) => markPaid("expense", e))}
+      onTogglePriority={guard(togglePriority)}
       onMove={editable ? moveExpense : undefined}
       onReorder={editable ? reorderExpenses : undefined}
       onDragChange={setDragging}

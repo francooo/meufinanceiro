@@ -112,6 +112,16 @@ export function applyGastosFilters(grouped, f) {
       })
       .filter((g) => g.items.length > 0);
   }
+  /* "So prioridades" e uma lente como ocultar pagos: nao muda o total. Igual a
+     web (src/web/screens/Gastos.jsx), mostra tambem as prioridades ja pagas. */
+  if (f.onlyPriority) {
+    result = result
+      .map((g) => {
+        const items = g.items.filter((e) => e.priority);
+        return { ...g, items, subtotal: sum(items) };
+      })
+      .filter((g) => g.items.length > 0);
+  }
   if (f.valueSort && f.valueSort !== "none") {
     result = result.map((g) => ({ ...g, items: sortByValueSort(g.items, f.valueSort) }));
   }

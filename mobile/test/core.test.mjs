@@ -203,3 +203,39 @@ test("escopo: só pergunta quando há parcelas seguintes", () => {
   assert.equal(hasNextParcels({ installmentNumber: 1, installmentTotal: 10 }), false, "sem grupo (app antigo)");
   assert.equal(hasNextParcels(null), false);
 });
+
+/* ---------- prioridade: filtro e "Próximos 7 dias" ---------- */
+import { applyGastosFilters as applyF, buildGastosGrouped as groupG } from "../src/core/gastos.js";
+import { buildUpcoming as upcoming } from "../src/core/home.js";
+
+test("só prioridades é uma lente: não muda o total e inclui as já pagas", () => {
+  const exp = [
+    { id: "a", description: "Luz", category: "Moradia", value: 100, priority: true },
+    { id: "b", description: "Água", category: "Moradia", value: 50 },
+    { id: "c", description: "IPVA", category: "Impostos", value: 300, priority: true, paidAt: "2030-01-02" },
+  ];
+  const r = applyF(groupG(exp), { onlyPriority: true });
+  const ids = r.grouped.flatMap((g) => g.items.map((e) => e.id)).sort();
+  assert.deepEqual(ids, ["a", "c"]);
+  assert.equal(r.visibleTotal, 450, "total do mês intacto");
+  assert.equal(r.otherFiltersActive, false, "não troca o rótulo do total");
+  const both = applyF(groupG(exp), { onlyPriority: true, hidePaid: true });
+  assert.deepEqual(both.grouped.flatMap((g) => g.items.map((e) => e.id)), ["a"]);
+});
+
+test("próximos 7 dias: prioridade entra sem vencimento ou fora da semana, e vem primeiro", () => {
+  const today = "2030-01-10";
+  const exp = [
+    { id: "venc", description: "Vencida", category: "Moradia", value: 1, dueDate: "2030-01-05" },
+    { id: "semana", description: "Na semana", category: "Moradia", value: 1, dueDate: "2030-01-12" },
+    { id: "pSemData", description: "Prioridade sem data", category: "Moradia", value: 1, priority: true },
+    { id: "pLonge", description: "Prioridade longe", category: "Moradia", value: 1, priority: true, dueDate: "2030-02-20" },
+    { id: "longe", description: "Longe", category: "Moradia", value: 1, dueDate: "2030-02-20" },
+    { id: "pPaga", description: "Prioridade paga", category: "Moradia", value: 1, priority: true, paidAt: "2030-01-01" },
+  ];
+  const list = upcoming(exp, [], today, 10);
+  assert.deepEqual(list.map((x) => x.id), ["pSemData", "pLonge", "venc", "semana"]);
+  assert.equal(list[0].date, "", "sem vencimento: data vazia (a tela mostra —)");
+  assert.equal(list[0].priority, true);
+  assert.equal(list.find((x) => x.id === "venc").overdue, true);
+});

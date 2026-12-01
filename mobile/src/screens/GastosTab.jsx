@@ -1,7 +1,7 @@
 /* Lancamentos › Gastos (gastos.jpg, gastos-estado-vazio.jpg, feedback-gasto-pago.jpg). */
 import { useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, Check, ChevronDown, ChevronRight, CreditCard, Pencil, Plus, ReceiptText, Tag, Trash2, X } from "lucide-react-native";
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, Check, ChevronDown, ChevronRight, CreditCard, Flag, Pencil, Plus, ReceiptText, Tag, Trash2, X } from "lucide-react-native";
 import { Touchable } from "../ui/Touchable";
 import { fmt } from "../core/format";
 import { CARTOES_CATEGORY, PAYMENT_METHOD_FALLBACK, allPaymentMethods } from "../core/catalog";
@@ -47,6 +47,7 @@ export default function GastosTab({
   onEdit,
   onDelete,
   onTogglePaid,
+  onTogglePriority,
   onMove,
   onReorder,
   onDragChange,
@@ -55,6 +56,7 @@ export default function GastosTab({
   const { colors } = useTheme();
   const [search, setSearch] = useState("");
   const [hidePaid, setHidePaid] = useState(false);
+  const [onlyPriority, setOnlyPriority] = useState(false);
   const [valueSort, setValueSort] = useState("none");
   const [category, setCategory] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("");
@@ -66,6 +68,7 @@ export default function GastosTab({
 
   const grouped = useMemo(() => buildGastosGrouped(expenses), [expenses]);
   const pendentes = useMemo(() => expenses.filter((e) => !e.paidAt).length, [expenses]);
+  const prioridades = useMemo(() => expenses.filter((e) => e.priority && !e.paidAt).length, [expenses]);
   const datesOk = isDateInputValid(dueFrom) && isDateInputValid(dueTo);
 
   const { grouped: filtered, visibleTotal, otherFiltersActive } = useMemo(
@@ -73,6 +76,7 @@ export default function GastosTab({
       applyGastosFilters(grouped, {
         search,
         hidePaid,
+        onlyPriority,
         valueSort,
         category,
         paymentMethod,
@@ -80,10 +84,10 @@ export default function GastosTab({
         dueFrom: brToIso(dueFrom) || "",
         dueTo: brToIso(dueTo) || "",
       }),
-    [grouped, search, hidePaid, valueSort, category, paymentMethod, dueFrom, dueTo]
+    [grouped, search, hidePaid, onlyPriority, valueSort, category, paymentMethod, dueFrom, dueTo]
   );
 
-  const filtersActive = otherFiltersActive || hidePaid;
+  const filtersActive = otherFiltersActive || hidePaid || onlyPriority;
   /* Reordenar so sem filtro e fora da selecao: mover numa lista filtrada
      gravaria `order` numa ordem que nao e a real (a web faz igual). */
   const canReorder = !filtersActive && !selecting && !!onMove;
@@ -92,6 +96,7 @@ export default function GastosTab({
   const clearFilters = () => {
     setSearch("");
     setHidePaid(false);
+    setOnlyPriority(false);
     setValueSort("none");
     setCategory("");
     setPaymentMethod("");
@@ -142,6 +147,7 @@ export default function GastosTab({
   const m = menu;
   const menuActions = m
     ? [
+        onTogglePriority && { label: m.item.priority ? "Tirar prioridade" : "Marcar como prioridade", icon: Flag, onPress: () => onTogglePriority(m.item) },
         { label: m.item.paidAt ? "Desmarcar pago" : "Marcar como pago", icon: Check, onPress: () => onTogglePaid(m.item) },
         { label: "Editar", icon: Pencil, onPress: () => onEdit(m.item) },
         canReorder && { label: "Mover para cima", icon: ArrowUp, disabled: m.idx === 0, onPress: () => onMove(m.list, m.item.id, "up") },
@@ -163,6 +169,7 @@ export default function GastosTab({
             <BigAmount>{fmt(otherFiltersActive ? visibleTotal : total)}</BigAmount>
             <Text className="font-display-regular text-[14px] text-muted" style={NUM}>
               {expenses.length} {expenses.length === 1 ? "lançamento" : "lançamentos"} · {pendentes} {pendentes === 1 ? "pendente" : "pendentes"}
+              {prioridades > 0 ? ` · ${prioridades} ${prioridades === 1 ? "prioridade" : "prioridades"}` : ""}
             </Text>
           </View>
           {grouped.length > 0 ? <MiniBars groups={grouped} /> : null}
@@ -176,6 +183,7 @@ export default function GastosTab({
           <SearchField value={search} onChangeText={setSearch} placeholder="Buscar gasto..." />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
             <ToggleChip label="Ocultar pagos" value={hidePaid} onChange={setHidePaid} />
+            <ToggleChip label="Só prioridades" value={onlyPriority} onChange={setOnlyPriority} />
             <FilterChip icon={CreditCard} label={paymentMethod || "Forma"} active={!!paymentMethod} onPress={() => setPicker("forma")} />
             <FilterChip icon={CalendarDays} label="Vencimento" active={!!(dueFrom || dueTo)} onPress={() => setPicker("vencimento")} />
             <FilterChip icon={Tag} label={category || "Categoria"} active={!!category} onPress={() => setPicker("categoria")} />
