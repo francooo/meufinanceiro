@@ -19,6 +19,7 @@ import { useDebouncedSave } from "../hooks/useDebouncedSave";
 import { useSaveStatus } from "../hooks/useSaveStatus";
 import { SelectionBar, SelectionFab } from "../ui/SelectionBar";
 import { AppHeader, TabBar, sectionOfTab } from "../ui/shell";
+import { MonthAlerts } from "../ui/MonthAlerts";
 import { Panel, Segmented, Skeleton, Toast } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 import OverviewTab from "./OverviewTab";
@@ -1069,6 +1070,9 @@ export default function HomeScreen({ email, onSignOut }) {
             </View>
           ) : null}
 
+          {/* Avisos de proximo recebimento/pagamento em todas as abas, como na
+              1.2.0. Fora de Configuracoes, onde nao tem relacao com o mes. */}
+          {!loading && !error && tab !== "config" ? <MonthAlerts expenses={expenses} incomes={incomes} /> : null}
           {subTabs}
           {content}
         </KeyboardAwareScrollView>

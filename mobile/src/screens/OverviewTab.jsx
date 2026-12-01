@@ -10,7 +10,7 @@ import { buildByCat, buildRecentItems, totalOf } from "../core/group";
 import { buildDonut, buildUpcoming, sobraSummary } from "../core/home";
 import { catMeta } from "../core/catalog";
 import { iconFor } from "../ui/icons";
-import { Button, EmptyState, IconBubble, LinkAction, PageHeader, Panel, SectionTitle } from "../ui/kit";
+import { Button, EmptyState, IconBubble, LinkAction, Meter, PageHeader, Panel, SectionTitle } from "../ui/kit";
 import { NUM, useTheme } from "../ui/theme";
 
 const BAR = { ok: ["#69cb98", "#b4ebc5"], warn: ["#D4A84B", "#e6c47a"], over: ["#C9785A", "#d99a80"] };
@@ -97,7 +97,45 @@ function SobraCard({ wallet, onWalletChange, wallets }) {
       <Text className="font-brand text-[12px] mt-3 leading-[17px]" style={{ color: "rgba(236,253,245,0.8)" }}>
         {s.message}
       </Text>
+
+      {/* A OUTRA carteira, sempre visivel junto (como na 1.2.0, que mostrava VA e
+          CLT/PJ lado a lado): trocar o seletor acima so troca qual fica em
+          destaque, nunca esconde uma delas. */}
+      <OtherWallet id={wallet === "cltPj" ? "va" : "cltPj"} values={wallets[wallet === "cltPj" ? "va" : "cltPj"]} />
     </LinearGradient>
+  );
+}
+
+/* Rotulos da 1.2.0: VA era Recebido / Usado / Restante; CLT/PJ, Recebido / Gasto / Sobra. */
+const WALLET_LABELS = {
+  va: { title: "Vale alimentação", out: "Usado", left: "Restante" },
+  cltPj: { title: "CLT/PJ", out: "Gasto", left: "Sobra" },
+};
+
+function OtherWallet({ id, values }) {
+  const l = WALLET_LABELS[id];
+  const sobra = values.recebido - values.gasto;
+  const cell = (label, value, warn) => (
+    <View className="flex-1 min-w-0">
+      <Text className="font-brand text-[11px]" style={{ color: "rgba(236,253,245,0.7)" }}>
+        {label}
+      </Text>
+      <Text className="font-display text-[15px]" style={{ color: warn ? "#f2b8a2" : "#ffffff", ...NUM }} numberOfLines={1} adjustsFontSizeToFit>
+        {fmt(value)}
+      </Text>
+    </View>
+  );
+  return (
+    <View className="mt-4 pt-3.5" style={{ borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.12)" }}>
+      <Text className="font-brand-semibold text-[12px] uppercase mb-2" style={{ color: "rgba(209,250,229,0.8)" }}>
+        {l.title}
+      </Text>
+      <View className="flex-row gap-3">
+        {cell("Recebido", values.recebido)}
+        {cell(l.out, values.gasto)}
+        {cell(l.left, sobra, sobra < 0)}
+      </View>
+    </View>
   );
 }
 
@@ -191,7 +229,8 @@ function Donut({ slices, total, size = 132 }) {
 
 function SpendingCard({ expenses, onGo }) {
   const total = useMemo(() => totalOf(expenses), [expenses]);
-  const slices = useMemo(() => buildDonut(buildByCat(expenses), total), [expenses, total]);
+  const byCat = useMemo(() => buildByCat(expenses), [expenses]);
+  const slices = useMemo(() => buildDonut(byCat, total), [byCat, total]);
   return (
     <Panel>
       <SectionTitle action={<LinkAction label="Ver todas" onPress={() => onGo("gastos")} />}>Para onde vai o dinheiro</SectionTitle>
@@ -215,13 +254,46 @@ function SpendingCard({ expenses, onGo }) {
           </View>
         </View>
       )}
+
+      {/* Todas as categorias com o VALOR em R$, % e barra, como na 1.2.0. A rosca
+          acima agrupa a partir da 4a em "Outros"; aqui nada fica escondido. */}
+      {byCat.length > 0 ? (
+        <View className="gap-3 mt-4 pt-4 border-t border-line">
+          {byCat.map((c) => {
+            const pct = total > 0 ? Math.round((c.value / total) * 100) : 0;
+            const Icon = iconFor(c.icon);
+            return (
+              <View key={c.name} className="gap-1.5">
+                <View className="flex-row items-center gap-2.5">
+                  <View className="h-7 w-7 rounded-[8px] items-center justify-center" style={{ backgroundColor: c.color + "1F" }}>
+                    <Icon size={15} color={c.color} />
+                  </View>
+                  <Text className="font-brand text-[13px] text-ink flex-1" numberOfLines={1}>
+                    {c.name}
+                  </Text>
+                  <Text className="font-brand-semibold text-[13px] text-ink" style={NUM}>
+                    {fmt(c.value)}
+                  </Text>
+                  <Text className="font-brand text-[12px] text-muted w-9 text-right" style={NUM}>
+                    {pct}%
+                  </Text>
+                </View>
+                <View className="ml-9">
+                  <Meter value={c.value} max={total} color={c.color} height={6} />
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
     </Panel>
   );
 }
 
 function RecentCard({ expenses, incomes, onEditItem, onGo }) {
   const { colors } = useTheme();
-  const items = useMemo(() => buildRecentItems(expenses, incomes, 5), [expenses, incomes]);
+  /* 8, como na 1.2.0 (o redesenho tinha reduzido para 5). */
+  const items = useMemo(() => buildRecentItems(expenses, incomes, 8), [expenses, incomes]);
   return (
     <Panel>
       <SectionTitle action={<LinkAction label="Ver lançamentos" onPress={() => onGo("gastos")} />}>Adicionados recentemente</SectionTitle>
