@@ -15,12 +15,14 @@ import {
   formatRelativeTime, monthKey, monthLabel, addMonths, uid,
 } from "./src/web/lib/format.js";
 import { Button, Panel, PageHeader, Skeleton, Toast } from "./src/web/ui/core.jsx";
-import { ConfirmDialog, Field, Modal, TextInput } from "./src/web/ui/form.jsx";
+import { ConfirmDialog, Field, InstallmentScopeDialog, Modal, TextInput } from "./src/web/ui/form.jsx";
 import Gastos from "./src/web/screens/Gastos.jsx";
 import Ganhos from "./src/web/screens/Ganhos.jsx";
 import Dividas from "./src/web/screens/Dividas.jsx";
 import { CartoesSaldos, CartoesFechamentos } from "./src/web/screens/Cartoes.jsx";
 import { Desejos, ListaCompras } from "./src/web/screens/Listas.jsx";
+import Parcelados from "./src/web/screens/Parcelados.jsx";
+import { installmentChanges } from "./src/web/lib/installments.js";
 import {
   ExpenseModal, IncomeModal, DebtModal, CardModal, BalanceModal, ClosingModal,
   WishModal, ShoppingItemModal, PairModal,
@@ -45,7 +47,7 @@ const selKey = (kind, id) => `${kind}:${id}`;
 // sub-itens no menu quando estão ativas.
 const SECTIONS = [
   { id: "inicio", label: "Início", icon: Home, tabs: [["overview", "Visão geral"]] },
-  { id: "lancamentos", label: "Lançamentos", icon: FileText, tabs: [["gastos", "Gastos"], ["ganhos", "Ganhos"]] },
+  { id: "lancamentos", label: "Lançamentos", icon: FileText, tabs: [["gastos", "Gastos"], ["ganhos", "Ganhos"], ["parcelados", "Parcelados"]] },
   { id: "cartoes", label: "Cartões", icon: CreditCard, tabs: [["cartoes", "Saldos"], ["fechamento", "Fechamentos"]] },
   { id: "dividas", label: "Dívidas", icon: BarChart3, tabs: [["serasa", "Dívidas"]] },
   { id: "listas", label: "Listas", icon: CheckSquare, tabs: [["desejos", "Desejos"], ["mercado", "Mercado"], ["farmacia", "Farmácia"]] },
@@ -106,6 +108,29 @@ const store = {
     } catch {
       /* silencioso: segue em memória, sem persistir no banco */
     }
+  },
+  /* Compras parceladas: todas as parcelas (visão Parcelados) e "esta e as próximas". */
+  async loadInstallments() {
+    try {
+      const res = await apiFetch("/api/installments");
+      if (!res.ok) return null;
+      const data = await res.json();
+      return Array.isArray(data.purchases) ? data.purchases : null;
+    } catch {
+      return null;
+    }
+  },
+  async updateInstallmentsFrom(group, fromNumber, changes) {
+    const res = await apiFetch(`/api/installments/${encodeURIComponent(group)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fromNumber, changes }),
+    });
+    if (!res.ok) throw new Error("Não foi possível atualizar as próximas parcelas.");
+  },
+  async deleteInstallmentsFrom(group, fromNumber) {
+    const res = await apiFetch(`/api/installments/${encodeURIComponent(group)}?fromNumber=${fromNumber}`, { method: "DELETE" });
+    if (!res.ok) throw new Error("Não foi possível excluir as próximas parcelas.");
   },
   async createMonth(month) {
     const res = await apiFetch("/api/months", {
@@ -272,6 +297,8 @@ export default function App() {
   const [tab, setTab] = useState("overview");
   const [modal, setModal] = useState(null); // {mode:'expense'|'income'|'wish'|'mercado'|'farmacia', item|null}
   const [confirmState, setConfirmState] = useState(null); // {kind, payload}
+  const [scopeState, setScopeState] = useState(null); // parcela: {kind: "edit"|"delete", item, data?, changes?}
+  const [installments, setInstallments] = useState(null); // visão Parcelados: null = carregando
   const [saved, setSaved] = useState(false);
   const savedTimer = useRef(null);
   // Assistente: a conversa vive aqui para sobreviver a fechar/abrir o painel.
@@ -515,6 +542,18 @@ export default function App() {
     clearTimeout(savedTimer.current);
     savedTimer.current = setTimeout(() => setSaved(false), 1400);
   }, [cardClosings, loaded, authed, month]);
+
+  // Parcelados atravessa os meses: busca no servidor a cada vez que a aba abre.
+  useEffect(() => {
+    if (!authed || !loaded || tab !== "parcelados") return;
+    let alive = true;
+    store.loadInstallments().then((list) => {
+      if (alive) setInstallments(list ?? []);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tab, authed, loaded]);
 
   // wishlist/mercado/farmácia/serasa são globais; só expenses e incomes trocam com o mês,
   // então o reset da seleção é cirúrgico: apenas as chaves do mês saem.
@@ -787,13 +826,29 @@ export default function App() {
   }, [cards, extraPaymentMethods]);
 
   /* CRUD */
-  const saveEntry = (mode, data, id) => {
+  const saveEntry = (mode, data, id, scope) => {
     if (mode === "expense") {
-      setExpenses((prev) =>
-        id
-          ? prev.map((e) => (e.id === id ? { ...e, ...data } : e))
-          : [...prev, { id: uid(), createdAt: new Date().toISOString(), ...data }]
-      );
+      const current = id ? expenses.find((e) => e.id === id) : null;
+      const changes = current ? installmentChanges(current, data) : null;
+      // parcela de uma compra com algo mudado: pergunta se vale para as próximas
+      if (!scope && changes) {
+        setModal(null);
+        setScopeState({ kind: "edit", item: current, data, changes });
+        return;
+      }
+      if (scope === "next" && changes) {
+        store.updateInstallmentsFrom(current.installmentGroup, current.installmentNumber, changes).catch((err) => {
+          showToast(err.message, null);
+        });
+      }
+      setExpenses((prev) => {
+        if (id) return prev.map((e) => (e.id === id ? { ...e, ...data } : e));
+        const newId = uid();
+        // compra parcelada nova: o grupo é o id da 1ª parcela (o servidor leva aos meses seguintes)
+        const installmentGroup = data.installmentTotal ? newId : null;
+        return [...prev, { id: newId, createdAt: new Date().toISOString(), ...data, installmentGroup }];
+      });
+      setScopeState(null);
     } else if (mode === "serasa") {
       setSerasa((prev) =>
         id ? prev.map((s) => (s.id === id ? { ...s, ...data } : s)) : [...prev, { id: uid(), ...data }]
@@ -807,8 +862,22 @@ export default function App() {
     }
     setModal(null);
   };
-  const removeEntry = (mode, id) => {
-    if (mode === "expense") setExpenses((p) => p.filter((e) => e.id !== id));
+  const removeEntry = (mode, id, scope) => {
+    if (mode === "expense") {
+      const current = expenses.find((e) => e.id === id);
+      if (!scope && current?.installmentGroup && current.installmentNumber < current.installmentTotal) {
+        setConfirmState(null);
+        setScopeState({ kind: "delete", item: current });
+        return;
+      }
+      if (scope === "next" && current) {
+        store.deleteInstallmentsFrom(current.installmentGroup, current.installmentNumber).catch((err) => {
+          showToast(err.message, null);
+        });
+      }
+      setExpenses((p) => p.filter((e) => e.id !== id));
+      setScopeState(null);
+    }
     else if (mode === "income") setIncomes((p) => p.filter((i) => i.id !== id));
     else if (mode === "wish") setWishlist((p) => p.filter((w) => w.id !== id));
     else if (mode === "serasa") setSerasa((p) => p.filter((s) => s.id !== id));
@@ -1130,6 +1199,16 @@ export default function App() {
               />
             )}
 
+            {tab === "parcelados" && (
+              <Parcelados
+                purchases={installments}
+                onOpenMonth={async (m) => {
+                  if (m && months.includes(m)) await handleMonthChange(m);
+                  setTab("gastos");
+                }}
+              />
+            )}
+
             {tab === "ganhos" && (
               <Ganhos
                 incomes={incomes}
@@ -1264,11 +1343,15 @@ export default function App() {
       {toast && !modal && (
         <Toast
           message={toast.message}
-          actionLabel="Desfazer"
-          onAction={() => {
-            toast.onUndo();
-            dismissToast();
-          }}
+          actionLabel={toast.onUndo ? "Desfazer" : undefined}
+          onAction={
+            toast.onUndo
+              ? () => {
+                  toast.onUndo();
+                  dismissToast();
+                }
+              : undefined
+          }
           onClose={dismissToast}
         />
       )}
@@ -1314,6 +1397,28 @@ export default function App() {
       )}
       {modal?.mode === "pair" && <PairModal onClose={closeModal} />}
 
+      {scopeState && (
+        <InstallmentScopeDialog
+          title={scopeState.kind === "delete" ? "Excluir parcela?" : "Alterar parcela?"}
+          danger={scopeState.kind === "delete"}
+          message={
+            scopeState.kind === "delete"
+              ? `“${scopeState.item.description}” é a parcela ${scopeState.item.installmentNumber} de ${scopeState.item.installmentTotal}. Excluir só esta ou também as próximas?`
+              : `“${scopeState.item.description}” é a parcela ${scopeState.item.installmentNumber} de ${scopeState.item.installmentTotal}. A mudança vale só para esta ou também para as próximas? Parcelas pagas continuam pagas.`
+          }
+          onCancel={() => setScopeState(null)}
+          onOnlyThis={() =>
+            scopeState.kind === "delete"
+              ? removeEntry("expense", scopeState.item.id, "only")
+              : saveEntry("expense", scopeState.data, scopeState.item.id, "only")
+          }
+          onThisAndNext={() =>
+            scopeState.kind === "delete"
+              ? removeEntry("expense", scopeState.item.id, "next")
+              : saveEntry("expense", scopeState.data, scopeState.item.id, "next")
+          }
+        />
+      )}
       {confirmState && (
         <ConfirmDialog
           title="Excluir lançamento?"

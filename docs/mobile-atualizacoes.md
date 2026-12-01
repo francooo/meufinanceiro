@@ -1,0 +1,85 @@
+# Atualizações a levar para o app do celular
+
+O site já recebeu estas mudanças. Este documento diz o que falta fazer no app do celular (`mobile/`) para ele ficar igual.
+
+O servidor é o mesmo para os dois, então as rotas e regras de dados já valem também para o celular. Falta só a parte das telas.
+
+O app 1.3.0 instalado continua funcionando com o servidor novo: os campos novos são opcionais e o servidor preserva o que o app antigo não conhece.
+
+Cada bloco abaixo corresponde a um PR do site. Ao terminar tudo, gerar a build **1.4.0** do APK.
+
+---
+
+## Bloco 1: compras parceladas (vínculo entre meses, "esta e as próximas", visão Parcelados)
+
+### O que mudou no servidor (pronto)
+
+**Campo novo no gasto: `installmentGroup` (texto).**
+- É o id da compra, o mesmo em todas as parcelas, de todos os meses.
+- Vem em `GET /api/data` e é aceito em `PUT /api/data` e `POST /api/expenses`.
+- Se o cliente não mandar:
+  - numa parcela 1, o servidor usa o próprio id do gasto;
+  - numa parcela já existente, mantém o grupo que ela tinha (assim o app antigo não quebra o vínculo).
+
+**Parcela nasce nos meses que já existem.**
+- Salvar um mês (`PUT /api/data` ou `POST /api/expenses`) cria a parcela seguinte nos meses posteriores já criados.
+- O número segue o calendário: dezembro 1/10 vira janeiro 2/10 e fevereiro 3/10, mesmo sem janeiro criado.
+- A resposta do `PUT /api/data` traz `syncedMonths: ["2027-01", ...]`, os meses que ganharam parcela.
+
+**Abrir um mês completa o que faltou.** `GET /api/data?month=` puxa as parcelas que faltam vindas dos meses anteriores.
+
+**Parcela excluída não volta.** Excluir só uma parcela (ela sai do mês no `PUT /api/data`) fica registrado, e a sincronização não a recria.
+
+**Rotas novas:**
+
+| Rota | Corpo / query | Faz |
+|---|---|---|
+| `GET /api/installments` | — | `{ purchases: [{ group, description, category, paymentMethod, total, purchaseTotal, parcels: [{ id, month, number, value, paidAt, dueDate }] }] }` |
+| `PUT /api/installments/:group` | `{ fromNumber, changes: { description?, value?, category?, paymentMethod?, note? } }` | aplica as mudanças da parcela `fromNumber` em diante; não mexe no pagamento; devolve `{ months }` |
+| `DELETE /api/installments/:group?fromNumber=N` | — | apaga da parcela N em diante e impede que voltem; devolve `{ months }` |
+
+### O que fazer no celular
+
+1. **Lógica pura: já existe.** O arquivo `mobile/src/core/installments.js` tem as mesmas funções da web (`src/web/lib/installments.js`):
+   - `buildInstallmentsView`, `summarizePurchase` e `projectInstallments` alimentam a tela Parcelados;
+   - `installmentChanges(current, data)` diz se a edição precisa perguntar o escopo.
+
+   Os testes já estão em `mobile/test/core.test.mjs`.
+
+2. **Compra parcelada nova.** Em `EntryModal.jsx`, ao salvar um gasto novo com parcelas, mandar `installmentGroup` igual ao id gerado.
+   - O servidor faria isso sozinho, mas mandar deixa a tela coerente antes da resposta.
+   - Na web isso fica em `saveEntry`, em `meu-caixa.jsx`.
+
+3. **Perguntar o escopo.** Ao salvar a edição de uma parcela que tem próximas, chamar `installmentChanges(atual, dados)`. Se vier algo:
+   - abrir um ActionSheet com "Só esta parcela" / "Esta e as próximas" / "Cancelar";
+   - "Só esta" salva como hoje;
+   - "Esta e as próximas" salva o mês como hoje **e** chama `PUT /api/installments/:group` com `fromNumber = installmentNumber` e as `changes`.
+
+4. **Excluir com escopo.** Excluir uma parcela com `installmentGroup` e `installmentNumber < installmentTotal` abre a mesma escolha.
+   - "Esta e as próximas" tira do mês como hoje **e** chama `DELETE /api/installments/:group?fromNumber=N`.
+
+5. **Cache.** O cache do celular é só leitura e nunca entra no autosave antes da versão da rede (`mobile/src/api/cache.js`), então uma parcela criada pelo servidor não é apagada.
+   - Ainda assim, ao receber `syncedMonths` do `PUT /api/data` ou `months` das rotas de grupo, descartar o cache desses meses (`writeCache` / chave do mês) para o próximo `switchMonth` não mostrar o estado velho por um instante.
+
+6. **Store** (`mobile/src/api/store.js`): adicionar
+   - `loadInstallments()` → `GET /api/installments`;
+   - `updateInstallmentsFrom(group, fromNumber, changes)` → `PUT`;
+   - `deleteInstallmentsFrom(group, fromNumber)` → `DELETE`.
+
+7. **Tela Parcelados** (`mobile/src/screens/ParceladosTab.jsx`, nova). A versão web de referência é `src/web/screens/Parcelados.jsx`.
+   - **Aba:** em `mobile/src/ui/shell.jsx`, seção Lançamentos (`tabs: ["gastos", "ganhos", "parcelados"]`); mais uma opção no `Segmented` de `HomeScreen.jsx` (~linha 685) e um ramo no ternário das abas.
+   - **Topo:**
+     - "Comprometido nos próximos meses" (`view.committed`);
+     - barras dos próximos 6 meses (`view.projection`), com o mês atual destacado;
+     - filtro por forma de pagamento quando houver mais de uma.
+   - **Lista "Em andamento", cada compra com:**
+     - nome, chip "4 de 10" (`currentNumber` de `total`) e uma linha com forma, "R$ X por mês" e "termina em mar/27";
+     - barra de progresso pagas/total;
+     - à direita, "falta R$ Y" e "N parcelas".
+   - **"Quitadas (n)":** recolhida.
+   - **Toque numa compra:** vai para o mês da próxima parcela em aberto (`nextOpen.month`), aba Gastos.
+   - **Carregar:** ao entrar na aba (`store.loadInstallments()`); mostrar esqueleto enquanto é `null` e estado vazio quando a lista vem vazia.
+
+---
+
+<!-- Os próximos blocos (Prioridade, Desejos por mês, Cadastro de formas de pagamento) são acrescentados aqui conforme forem feitos no site. -->

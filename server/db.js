@@ -20,13 +20,23 @@ export function currentMonth() {
    senao "Fulano@gmail.com" e "fulano@gmail.com" virariam duas contas. */
 export const normalizeEmail = (email) => String(email ?? "").trim().toLowerCase();
 
-function addOneMonthToDate(iso) {
+/* Data AAAA-MM-DD k meses depois, com o dia limitado ao fim do mes de destino
+   (31/jan + 1 = 28/fev). Calculado sempre a partir do dia original, entao
+   31/jan + 2 = 31/mar, e nao 28/mar como daria somar um mes de cada vez. */
+export function addMonthsToDate(iso, k) {
   if (!iso) return null;
   const [y, m, d] = iso.split("-").map(Number);
-  const daysInNextMonth = new Date(y, m + 1, 0).getDate();
-  const day = Math.min(d, daysInNextMonth);
-  const next = new Date(y, m, day);
-  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
+  if (!y || !m || !d) return null;
+  const target = new Date(y, m - 1 + k, 1);
+  const days = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}-${String(Math.min(d, days)).padStart(2, "0")}`;
+}
+
+/* Quantos meses de a ate b (AAAA-MM): monthDiff("2026-12", "2027-02") = 2. */
+export function monthDiff(a, b) {
+  const [ya, ma] = String(a).split("-").map(Number);
+  const [yb, mb] = String(b).split("-").map(Number);
+  return (yb - ya) * 12 + (mb - ma);
 }
 
 /* ---------- limites de tamanho (o app e publico) ---------- */
@@ -221,10 +231,34 @@ export async function migrate() {
       `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS quantity TEXT DEFAULT NULL`,
       `ALTER TABLE wishlist_items ADD COLUMN IF NOT EXISTS target_date TEXT DEFAULT NULL`,
       `ALTER TABLE cards ADD COLUMN IF NOT EXISTS last_digits TEXT DEFAULT NULL`,
+      /* A compra parcelada: o mesmo id em todas as parcelas, de todos os meses.
+         Nulo em gasto que nao e parcela. */
+      `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS installment_group TEXT DEFAULT NULL`,
     ];
     for (const sql of alters) await client.query(sql);
 
     await migrateOwnership(client);
+
+    await client.query("CREATE INDEX IF NOT EXISTS expenses_user_group_idx ON expenses (user_email, installment_group)");
+    /* Parcelas que a pessoa apagou de proposito ("so esta" ou "esta e as
+       proximas"): a sincronizacao nunca as recria. */
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS installment_skips (
+        user_email         TEXT NOT NULL,
+        installment_group  TEXT NOT NULL,
+        installment_number INTEGER NOT NULL,
+        PRIMARY KEY (user_email, installment_group, installment_number)
+      );
+    `);
+    /* Passos de dados que rodam uma vez so (o resto da migracao e idempotente
+       por natureza e roda a cada cold start). */
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS app_migrations (
+        id      TEXT PRIMARY KEY,
+        done_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+    `);
+    await runOnce(client, "installment_groups_v1", backfillInstallmentGroups);
 
     await client.query("COMMIT");
   } catch (err) {
@@ -289,6 +323,252 @@ async function migrateOwnership(client) {
   await client.query("CREATE INDEX IF NOT EXISTS shopping_items_user_list_idx ON shopping_items (user_email, list_type)");
 }
 
+async function runOnce(client, id, fn) {
+  const { rowCount } = await client.query("SELECT 1 FROM app_migrations WHERE id = $1", [id]);
+  if (rowCount > 0) return;
+  await fn(client);
+  await client.query("INSERT INTO app_migrations (id) VALUES ($1)", [id]);
+}
+
+/* ---------- parcelas ----------
+   Cada compra parcelada tem um installment_group, o mesmo em todas as parcelas.
+   Grupos de antes deste campo ganham o prefixo "lg-": como ninguem registrou as
+   parcelas que a pessoa apagou antes disso, eles so sao sincronizados para o
+   mes corrente em diante, para nao ressuscitar uma parcela quitada no passado. */
+const LEGACY_GROUP = "lg-";
+
+/* Encadeia as parcelas antigas: mesma descricao, total, forma de pagamento e
+   valor, com o numero subindo junto com o mes. Depois completa, do mes corrente
+   em diante, as parcelas que nunca chegaram a um mes ja criado. */
+async function backfillInstallmentGroups(client) {
+  const { rows } = await client.query(
+    `SELECT user_email, id, month, description, value, payment_method, installment_total, installment_number
+       FROM expenses
+      WHERE installment_total IS NOT NULL AND installment_number IS NOT NULL AND installment_group IS NULL
+      ORDER BY user_email, month, installment_number`
+  );
+  const chains = new Map(); // user|descricao|total|forma|valor -> [{ group, month, number }]
+  const assign = [];
+  for (const r of rows) {
+    const key = [r.user_email, r.description, r.installment_total, r.payment_method || "", Number(r.value)].join("|");
+    const open = chains.get(key) || [];
+    const chain = open.find((c) => c.month < r.month && c.number + monthDiff(c.month, r.month) === r.installment_number);
+    if (chain) {
+      chain.month = r.month;
+      chain.number = r.installment_number;
+      assign.push([r.user_email, r.id, chain.group]);
+    } else {
+      const group = LEGACY_GROUP + r.id;
+      open.push({ group, month: r.month, number: r.installment_number });
+      chains.set(key, open);
+      assign.push([r.user_email, r.id, group]);
+    }
+  }
+  for (const [u, id, group] of assign) {
+    await client.query("UPDATE expenses SET installment_group = $3 WHERE user_email = $1 AND id = $2", [u, id, group]);
+  }
+
+  const { rows: users } = await client.query("SELECT DISTINCT user_email FROM expenses WHERE installment_group IS NOT NULL");
+  for (const { user_email: u } of users) {
+    const { rows: months } = await client.query(
+      "SELECT month FROM months WHERE user_email = $1 AND month >= $2 ORDER BY month",
+      [u, currentMonth()]
+    );
+    for (const { month } of months) await syncGroupsInto(client, u, month);
+  }
+}
+
+/* Garante, no mes target, a parcela de cada compra que ja tem parcela num mes
+   anterior e ainda nao terminou. O numero segue o calendario: a parcela n de
+   dezembro vira n+2 em fevereiro, mesmo sem janeiro criado. Nao recria parcela
+   que ja existe em qualquer mes nem uma que a pessoa apagou. Devolve quantas criou. */
+async function syncGroupsInto(client, u, target, onlyGroups = null) {
+  const { rows } = await client.query(
+    `SELECT DISTINCT ON (installment_group)
+            installment_group AS "group", month, installment_number AS "number", installment_total AS "total",
+            description, category, value, note, due_date AS "dueDate", purchase_total AS "purchaseTotal",
+            paid_with_voucher AS "paidWithVoucher", paid_with_clt_pj AS "paidWithCltPj", payment_method AS "paymentMethod"
+       FROM expenses
+      WHERE user_email = $1 AND installment_group IS NOT NULL AND month < $2
+        AND installment_total IS NOT NULL AND installment_number IS NOT NULL
+        AND ($3::text[] IS NULL OR installment_group = ANY($3))
+      ORDER BY installment_group, month DESC, installment_number DESC`,
+    [u, target, onlyGroups]
+  );
+  const pastMonth = target < currentMonth();
+  let created = 0;
+  for (const e of rows) {
+    if (pastMonth && e.group.startsWith(LEGACY_GROUP)) continue;
+    const k = monthDiff(e.month, target);
+    const number = e.number + k;
+    if (k < 1 || number > e.total) continue;
+    const { rowCount: taken } = await client.query(
+      `SELECT 1 FROM expenses WHERE user_email = $1 AND installment_group = $2 AND installment_number = $3
+       UNION ALL
+       SELECT 1 FROM installment_skips WHERE user_email = $1 AND installment_group = $2 AND installment_number = $3`,
+      [u, e.group, number]
+    );
+    if (taken > 0) continue;
+    await insertExpense(client, u, target, {
+      id: randomUUID(),
+      description: e.description,
+      category: e.category,
+      value: e.value,
+      note: e.note,
+      recurrent: false,
+      dueDate: addMonthsToDate(e.dueDate, k),
+      installmentTotal: e.total,
+      installmentNumber: number,
+      installmentGroup: e.group,
+      purchaseTotal: e.purchaseTotal ?? null,
+      paidWithVoucher: e.paidWithVoucher,
+      paidWithCltPj: e.paidWithCltPj,
+      paymentMethod: e.paymentMethod,
+    });
+    created++;
+  }
+  return created;
+}
+
+/* Depois de gravar o mes `from`: leva as parcelas em andamento dele para os
+   meses posteriores que ja existem. Devolve os meses que ganharam parcela. */
+async function syncForwardFrom(client, u, from) {
+  const { rows: groups } = await client.query(
+    `SELECT DISTINCT installment_group AS g FROM expenses
+      WHERE user_email = $1 AND month = $2 AND installment_group IS NOT NULL
+        AND installment_total IS NOT NULL AND installment_number < installment_total`,
+    [u, from]
+  );
+  if (groups.length === 0) return [];
+  const { rows: later } = await client.query(
+    "SELECT month FROM months WHERE user_email = $1 AND month > $2 ORDER BY month",
+    [u, from]
+  );
+  const touched = [];
+  const only = groups.map((r) => r.g);
+  for (const { month } of later) {
+    if ((await syncGroupsInto(client, u, month, only)) > 0) touched.push(month);
+  }
+  return touched;
+}
+
+/* Um lock por conta: duas abas ou o celular salvando ao mesmo tempo nao criam
+   a mesma parcela duas vezes. */
+const lockUser = (client, u) => client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mf:${u}`]);
+
+async function inTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const out = await fn(client);
+    await client.query("COMMIT");
+    return out;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/* Ao abrir um mes: puxa as parcelas que faltam vindas dos meses anteriores
+   (a compra lancada em dezembro depois de janeiro ja existir). */
+export async function syncMonth(email, month) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    const { rowCount } = await client.query("SELECT 1 FROM months WHERE user_email = $1 AND month = $2", [u, month]);
+    if (rowCount === 0) return 0;
+    await lockUser(client, u);
+    return syncGroupsInto(client, u, month);
+  });
+}
+
+const INSTALLMENT_FIELDS = { description: "description", value: "value", category: "category", paymentMethod: "payment_method", note: "note" };
+
+/* "Esta e as proximas": aplica as mudancas na parcela fromNumber e nas
+   seguintes da compra. Pagamento nunca e tocado. */
+export async function updateInstallmentsFrom(email, group, fromNumber, changes) {
+  const u = normalizeEmail(email);
+  const sets = [];
+  const vals = [u, group, fromNumber];
+  for (const [key, col] of Object.entries(INSTALLMENT_FIELDS)) {
+    if (!(key in changes)) continue;
+    let v = changes[key];
+    if (key === "value") v = Number(v) || 0;
+    else if (key === "description") v = cut(v, T.title);
+    else if (key === "note") v = cut(v, T.note);
+    else v = v ? cut(v, T.short) : null;
+    vals.push(v);
+    sets.push(`${col} = $${vals.length}`);
+  }
+  if (sets.length === 0) return [];
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows } = await client.query(
+      `UPDATE expenses SET ${sets.join(", ")}
+        WHERE user_email = $1 AND installment_group = $2 AND installment_number >= $3
+        RETURNING month`,
+      vals
+    );
+    if (rows.length === 0) throw new NotFoundError("Compra parcelada não encontrada.");
+    return [...new Set(rows.map((r) => r.month))].sort();
+  });
+}
+
+/* "Esta e as proximas" na exclusao: apaga e registra para nao voltarem. */
+export async function deleteInstallmentsFrom(email, group, fromNumber) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows: meta } = await client.query(
+      "SELECT MAX(installment_total) AS total FROM expenses WHERE user_email = $1 AND installment_group = $2",
+      [u, group]
+    );
+    const total = meta[0]?.total;
+    if (total == null) throw new NotFoundError("Compra parcelada não encontrada.");
+    const { rows } = await client.query(
+      `DELETE FROM expenses WHERE user_email = $1 AND installment_group = $2 AND installment_number >= $3 RETURNING month`,
+      [u, group, fromNumber]
+    );
+    await client.query(
+      `INSERT INTO installment_skips (user_email, installment_group, installment_number)
+       SELECT $1, $2, n FROM generate_series($3::int, $4::int) AS n ON CONFLICT DO NOTHING`,
+      [u, group, fromNumber, total]
+    );
+    return [...new Set(rows.map((r) => r.month))].sort();
+  });
+}
+
+/* Todas as parcelas de todas as compras da pessoa, para a visao "Parcelados".
+   O resumo (quanto falta, projecao) e calculado no cliente. */
+export async function getInstallments(email) {
+  const { rows } = await pool.query(
+    `SELECT installment_group AS "group", id, month, description, category, value, payment_method AS "paymentMethod",
+            installment_number AS "number", installment_total AS "total", purchase_total AS "purchaseTotal",
+            paid_at AS "paidAt", due_date AS "dueDate"
+       FROM expenses
+      WHERE user_email = $1 AND installment_group IS NOT NULL AND installment_total IS NOT NULL
+      ORDER BY installment_group, installment_number`,
+    [normalizeEmail(email)]
+  );
+  const byGroup = new Map();
+  for (const r of rows) {
+    const p = { id: r.id, month: r.month, number: r.number, value: Number(r.value), paidAt: r.paidAt, dueDate: r.dueDate };
+    const g = byGroup.get(r.group);
+    if (g) {
+      g.parcels.push(p);
+      Object.assign(g, { description: r.description, category: r.category, paymentMethod: r.paymentMethod, total: r.total });
+      if (r.purchaseTotal != null) g.purchaseTotal = Number(r.purchaseTotal);
+    } else {
+      byGroup.set(r.group, {
+        group: r.group, description: r.description, category: r.category, paymentMethod: r.paymentMethod,
+        total: r.total, purchaseTotal: r.purchaseTotal == null ? null : Number(r.purchaseTotal), parcels: [p],
+      });
+    }
+  }
+  return [...byGroup.values()];
+}
+
 /* ---------- contas ---------- */
 
 /* Login: cria a conta na primeira vez e garante o mes corrente para quem ainda
@@ -323,6 +603,7 @@ export async function deleteUserData(email) {
     for (const [table] of OWNED_TABLES) {
       await client.query(`DELETE FROM ${table} WHERE user_email = $1`, [u]);
     }
+    await client.query("DELETE FROM installment_skips WHERE user_email = $1", [u]);
     await client.query("DELETE FROM pairing_codes WHERE lower(email) = $1", [u]);
     await client.query("DELETE FROM users WHERE email = $1", [u]);
     await client.query("COMMIT");
@@ -362,7 +643,7 @@ export async function getData(email, month) {
   const { rows: expenses } = await pool.query(
     `SELECT id, description, category, value, note, recurrent, paid_at AS "paidAt", due_date AS "dueDate",
             installment_total AS "installmentTotal", installment_number AS "installmentNumber",
-            purchase_total AS "purchaseTotal",
+            purchase_total AS "purchaseTotal", installment_group AS "installmentGroup",
             order_index AS "order", paid_with_voucher AS "paidWithVoucher", paid_with_clt_pj AS "paidWithCltPj",
             payment_method AS "paymentMethod", created_at AS "createdAt"
      FROM expenses WHERE user_email = $1 AND month = $2 ORDER BY category, order_index NULLS LAST, description`,
@@ -389,8 +670,8 @@ export async function getData(email, month) {
 
 async function insertExpense(client, u, month, e) {
   await client.query(
-    `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, paid_at, due_date, installment_total, installment_number, purchase_total, order_index, paid_with_voucher, paid_with_clt_pj, payment_method, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+    `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, paid_at, due_date, installment_total, installment_number, purchase_total, order_index, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
     [
       u,
       e.id,
@@ -410,6 +691,7 @@ async function insertExpense(client, u, month, e) {
       !!e.paidWithCltPj,
       e.paymentMethod ? cut(e.paymentMethod, T.short) : null,
       e.createdAt || new Date().toISOString(),
+      e.installmentTotal != null && e.installmentGroup ? cut(e.installmentGroup, MAX_ID_LENGTH) : null,
     ]
   );
 }
@@ -424,23 +706,55 @@ async function insertIncome(client, u, month, i) {
 
 /* Gastos e ganhos do mes numa transacao so: antes eram duas, e uma falha na
    segunda deixava o mes meio gravado. */
+/* O grupo da parcela: o que o cliente mandou; senao o que a linha ja tinha (o
+   app antigo do celular regrava o mes sem conhecer o campo); senao, numa compra
+   nova (parcela 1), o proprio id. */
+function groupOf(e, previous) {
+  if (e.installmentTotal == null) return null;
+  if (e.installmentGroup) return e.installmentGroup;
+  if (previous.has(e.id)) return previous.get(e.id);
+  return e.installmentNumber == null || e.installmentNumber === 1 ? e.id : null;
+}
+
+/* Gastos e ganhos do mes numa transacao so. Depois de gravar, leva as parcelas
+   em andamento para os meses seguintes que ja existem e devolve quais mudaram. */
 export async function replaceMonthData(email, month, expenses, incomes) {
   const u = normalizeEmail(email);
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
     await client.query("INSERT INTO months (user_email, month) VALUES ($1, $2) ON CONFLICT DO NOTHING", [u, month]);
+    const { rows: before } = await client.query(
+      `SELECT id, installment_group AS g, installment_number AS n FROM expenses
+        WHERE user_email = $1 AND month = $2 AND installment_group IS NOT NULL`,
+      [u, month]
+    );
+    const previous = new Map(before.map((r) => [r.id, r.g]));
     await client.query("DELETE FROM expenses WHERE user_email = $1 AND month = $2", [u, month]);
     await client.query("DELETE FROM incomes WHERE user_email = $1 AND month = $2", [u, month]);
-    for (const e of expenses) await insertExpense(client, u, month, e);
+    const kept = new Set();
+    for (const e of expenses) {
+      const installmentGroup = groupOf(e, previous);
+      await insertExpense(client, u, month, { ...e, installmentGroup });
+      if (installmentGroup) kept.add(`${installmentGroup}|${e.installmentNumber}`);
+    }
     for (const i of incomes) await insertIncome(client, u, month, i);
-    await client.query("COMMIT");
-  } catch (err) {
-    await client.query("ROLLBACK");
-    throw err;
-  } finally {
-    client.release();
-  }
+    /* parcela que saiu do mes sem ir para outro = apagada de proposito ("so
+       esta"): a sincronizacao nao a traz de volta */
+    for (const r of before) {
+      if (r.n == null || kept.has(`${r.g}|${r.n}`)) continue;
+      const { rowCount: elsewhere } = await client.query(
+        "SELECT 1 FROM expenses WHERE user_email = $1 AND installment_group = $2 AND installment_number = $3",
+        [u, r.g, r.n]
+      );
+      if (elsewhere === 0) {
+        await client.query(
+          "INSERT INTO installment_skips (user_email, installment_group, installment_number) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+          [u, r.g, r.n]
+        );
+      }
+    }
+    return syncForwardFrom(client, u, month);
+  });
 }
 
 /* Categoria nao e entidade: existe so como texto na coluna de cada gasto. Sem
@@ -519,11 +833,15 @@ export async function createMonth(email, newMonth) {
                 payment_method AS "paymentMethod"
          FROM expenses
          WHERE user_email = $1 AND month = $2
-           AND (recurrent = true OR (installment_total IS NOT NULL AND installment_number < installment_total))`,
+           AND (recurrent = true OR (installment_total IS NOT NULL AND installment_group IS NULL))`,
         [u, sourceMonth]
       );
+      /* Meses entre a origem e o mes novo que nao existem contam: dezembro para
+         fevereiro avanca duas parcelas. */
+      const gap = monthDiff(sourceMonth, newMonth);
       for (const e of carryForwardExpenses) {
         const isInstallment = e.installmentTotal != null;
+        if (isInstallment && (e.installmentNumber == null || e.installmentNumber + gap > e.installmentTotal)) continue;
         await insertExpense(client, u, newMonth, {
           id: randomUUID(),
           description: e.description,
@@ -531,9 +849,9 @@ export async function createMonth(email, newMonth) {
           value: e.value,
           note: e.note,
           recurrent: e.recurrent,
-          dueDate: addOneMonthToDate(e.dueDate),
+          dueDate: addMonthsToDate(e.dueDate, gap),
           installmentTotal: isInstallment ? e.installmentTotal : null,
-          installmentNumber: isInstallment ? e.installmentNumber + 1 : null,
+          installmentNumber: isInstallment ? e.installmentNumber + gap : null,
           /* Viaja junto com as parcelas seguintes: elas nao cobram o total do
              cartao, mas a edicao precisa reabrir com o valor certo. */
           purchaseTotal: isInstallment ? e.purchaseTotal ?? null : null,
@@ -556,12 +874,16 @@ export async function createMonth(email, newMonth) {
           value: i.value,
           note: i.note,
           recurrent: true,
-          receiptDate: addOneMonthToDate(i.receiptDate),
+          receiptDate: addMonthsToDate(i.receiptDate, gap),
           voucherIncome: i.voucherIncome,
           cltPjIncome: i.cltPjIncome,
         });
       }
     }
+
+    // compras parceladas: a parcela certa de cada uma, venha de que mes vier
+    await lockUser(client, u);
+    await syncGroupsInto(client, u, newMonth);
 
     await client.query("COMMIT");
   } catch (err) {
@@ -791,21 +1113,30 @@ async function monthExists(u, month) {
 export async function createExpenseItem(email, month, e) {
   const u = normalizeEmail(email);
   if (!(await monthExists(u, month))) throw new NotFoundError("Mês não encontrado.");
-  const { rowCount } = await pool.query(
-    `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, due_date, installment_total, installment_number, purchase_total, paid_with_voucher, paid_with_clt_pj, payment_method, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-     ON CONFLICT (user_email, id) DO NOTHING`,
-    [
-      u, e.id, cut(e.description, T.title), e.category == null ? null : cut(e.category, T.short),
-      Number(e.value) || 0, cut(e.note, T.note), month, !!e.recurrent, optionalDate(e.dueDate),
-      Number.isInteger(e.installmentTotal) ? e.installmentTotal : null,
-      Number.isInteger(e.installmentNumber) ? e.installmentNumber : null,
-      Number.isFinite(e.purchaseTotal) ? e.purchaseTotal : null,
-      !!e.paidWithVoucher, !!e.paidWithCltPj, e.paymentMethod ? cut(e.paymentMethod, T.short) : null,
-      new Date().toISOString(),
-    ]
-  );
-  return rowCount > 0;
+  const installmentTotal = Number.isInteger(e.installmentTotal) ? e.installmentTotal : null;
+  const installmentNumber = Number.isInteger(e.installmentNumber) ? e.installmentNumber : null;
+  const group = installmentTotal == null ? null
+    : typeof e.installmentGroup === "string" && e.installmentGroup ? e.installmentGroup
+    : installmentNumber == null || installmentNumber === 1 ? e.id : null;
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rowCount } = await client.query(
+      `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, due_date, installment_total, installment_number, purchase_total, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+       ON CONFLICT (user_email, id) DO NOTHING`,
+      [
+        u, e.id, cut(e.description, T.title), e.category == null ? null : cut(e.category, T.short),
+        Number(e.value) || 0, cut(e.note, T.note), month, !!e.recurrent, optionalDate(e.dueDate),
+        installmentTotal, installmentNumber,
+        Number.isFinite(e.purchaseTotal) ? e.purchaseTotal : null,
+        !!e.paidWithVoucher, !!e.paidWithCltPj, e.paymentMethod ? cut(e.paymentMethod, T.short) : null,
+        new Date().toISOString(), group ? cut(group, MAX_ID_LENGTH) : null,
+      ]
+    );
+    if (rowCount === 0) return false;
+    await syncForwardFrom(client, u, month);
+    return true;
+  });
 }
 
 export async function createIncomeItem(email, month, i) {

@@ -94,3 +94,56 @@ test("sobra: porcentagem, barra limitada e frase", () => {
   assert.equal(sobraSummary(0, 0).message, "Nenhum lançamento nesta carteira neste mês.");
   assert.equal(sobraSummary(0, 50).pct, 100);
 });
+
+/* ---------- compras parceladas (src/core/installments.js) ---------- */
+import { buildInstallmentsView, expandParcels, installmentChanges, projectInstallments, summarizePurchase } from "../src/core/installments.js";
+
+const tv = {
+  group: "tv", description: "Televisão", paymentMethod: "Cartão X", total: 4, purchaseTotal: 1200,
+  parcels: [
+    { id: "a", month: "2030-12", number: 1, value: 300, paidAt: "2030-12-10" },
+    { id: "b", month: "2031-01", number: 2, value: 300, paidAt: null },
+  ],
+};
+
+test("parcelas: completa as que ainda não existem pelo calendário", () => {
+  const all = expandParcels(tv);
+  assert.deepEqual(all.map((p) => [p.number, p.month, p.exists]), [
+    [1, "2030-12", true], [2, "2031-01", true], [3, "2031-02", false], [4, "2031-03", false],
+  ]);
+});
+
+test("parcelas: resumo com falta pagar, parcela do mês e fim", () => {
+  const s = summarizePurchase(tv, "2031-01");
+  assert.equal(s.paidCount, 1);
+  assert.equal(s.remainingCount, 3);
+  assert.equal(s.remainingAmount, 900);
+  assert.equal(s.currentNumber, 2);
+  assert.equal(s.endMonth, "2031-03");
+  assert.equal(s.nextOpen.month, "2031-01");
+  assert.equal(s.done, false);
+});
+
+test("parcelas: projeção soma só o que está em aberto, por mês", () => {
+  const p = projectInstallments([tv], "2030-12", 4);
+  assert.deepEqual(p.map((m) => m.total), [0, 300, 300, 300]);
+});
+
+test("parcelas: visão separa quitadas e filtra por forma", () => {
+  const paid = { ...tv, group: "x", total: 1, paymentMethod: "Pix", parcels: [{ id: "c", month: "2030-11", number: 1, value: 50, paidAt: "2030-11-01" }] };
+  const v = buildInstallmentsView([tv, paid], { today: "2031-01" });
+  assert.equal(v.active.length, 1);
+  assert.equal(v.done.length, 1);
+  assert.equal(v.committed, 900);
+  assert.deepEqual(v.paymentMethods, ["Cartão X", "Pix"]);
+  assert.equal(buildInstallmentsView([tv, paid], { today: "2031-01", paymentMethod: "Pix" }).active.length, 0);
+});
+
+test("parcelas: só pergunta o escopo quando há próximas e algo do escopo mudou", () => {
+  const cur = { installmentGroup: "tv", installmentNumber: 2, installmentTotal: 4, description: "TV", value: 300, category: "Casa", paymentMethod: "Cartão X", note: "" };
+  const data = { ...cur };
+  assert.equal(installmentChanges(cur, data), null);
+  assert.deepEqual(installmentChanges(cur, { ...data, value: 280 }), { value: 280 });
+  assert.equal(installmentChanges({ ...cur, installmentNumber: 4 }, { ...data, value: 280 }), null);
+  assert.equal(installmentChanges({ ...cur, installmentGroup: null }, { ...data, value: 280 }), null);
+});

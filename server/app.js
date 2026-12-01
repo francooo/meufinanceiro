@@ -8,6 +8,7 @@ import {
   replaceSerasaItems, getCards, replaceCards, getCardClosings, replaceCardClosings, createPairingCode,
   consumePairingCode, ensureUser, deleteUserData, hitRateLimit, normalizeEmail, NotFoundError,
   MAX_ITEMS, MAX_ID_LENGTH, createExpenseItem, createIncomeItem, createWishItem, createShoppingItem,
+  syncMonth, getInstallments, updateInstallmentsFrom, deleteInstallmentsFrom,
 } from "./db.js";
 import {
   verifyGoogleCredential, signSession, setSessionCookie, clearSessionCookie, getSessionEmail, requireAuth,
@@ -231,6 +232,8 @@ app.get("/api/data", requireAuth, async (req, res) => {
     ? req.query.month
     : currentMonth();
   try {
+    // a compra parcelada lancada num mes anterior depois deste ja existir
+    await syncMonth(req.userEmail, month);
     const data = await getData(req.userEmail, month);
     res.json({ month, ...data });
   } catch (err) {
@@ -247,8 +250,8 @@ app.put("/api/data", requireAuth, async (req, res) => {
   const bad = badItems(expenses) || badItems(incomes);
   if (bad) return res.status(400).json({ error: `Payload inválido: expenses/incomes ${bad}.` });
   try {
-    await replaceMonthData(req.userEmail, month, expenses, incomes);
-    res.json({ ok: true });
+    const syncedMonths = await replaceMonthData(req.userEmail, month, expenses, incomes);
+    res.json({ ok: true, syncedMonths });
   } catch (err) {
     console.error("PUT /api/data failed:", err);
     res.status(500).json({ error: "Falha ao salvar dados no banco." });
@@ -288,6 +291,56 @@ app.put("/api/expenses/:id/month", requireAuth, async (req, res) => {
     if (err instanceof NotFoundError) return res.status(404).json({ error: "Gasto não encontrado." });
     console.error("PUT /api/expenses/:id/month failed:", err);
     res.status(500).json({ error: "Falha ao mover o gasto para o mês selecionado." });
+  }
+});
+
+/* ---------- compras parceladas ---------- */
+
+app.get("/api/installments", requireAuth, async (req, res) => {
+  try {
+    const purchases = await getInstallments(req.userEmail);
+    res.json({ purchases });
+  } catch (err) {
+    console.error("GET /api/installments failed:", err);
+    res.status(500).json({ error: "Falha ao carregar as compras parceladas." });
+  }
+});
+
+const groupOk = (g) => typeof g === "string" && g.length > 0 && g.length <= MAX_ID_LENGTH;
+const fromNumberOf = (v) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= 999 ? n : null;
+};
+
+/* "Esta e as proximas": corpo { fromNumber, changes: { description, value, category, paymentMethod, note } } */
+app.put("/api/installments/:group", requireAuth, async (req, res) => {
+  const { group } = req.params;
+  const { fromNumber, changes } = req.body || {};
+  const from = fromNumberOf(fromNumber);
+  if (!groupOk(group) || from == null || !changes || typeof changes !== "object") {
+    return res.status(400).json({ error: "Pedido inválido." });
+  }
+  try {
+    const months = await updateInstallmentsFrom(req.userEmail, group, from, changes);
+    res.json({ ok: true, months });
+  } catch (err) {
+    if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
+    console.error("PUT /api/installments failed:", err);
+    res.status(500).json({ error: "Falha ao atualizar as parcelas." });
+  }
+});
+
+app.delete("/api/installments/:group", requireAuth, async (req, res) => {
+  const { group } = req.params;
+  const from = fromNumberOf(req.query.fromNumber);
+  if (!groupOk(group) || from == null) return res.status(400).json({ error: "Pedido inválido." });
+  try {
+    const months = await deleteInstallmentsFrom(req.userEmail, group, from);
+    res.json({ ok: true, months });
+  } catch (err) {
+    if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
+    console.error("DELETE /api/installments failed:", err);
+    res.status(500).json({ error: "Falha ao excluir as parcelas." });
   }
 });
 
