@@ -512,11 +512,12 @@ export default function HomeScreen({ email, onSignOut }) {
     setListModal(null);
   };
 
-  /* Desejo marcado com um mes aberto ganha uma data DENTRO desse mes (hoje no
-     corrente, ultimo dia num passado, dia 1 num futuro), para continuar visivel
-     onde foi marcado. Mercado e Farmacia seguem com hoje. */
+  /* Item marcado (desejo realizado, item de Mercado ou Farmacia comprado) ganha
+     uma data DENTRO do mes aberto (hoje no corrente, ultimo dia num passado,
+     dia 1 num futuro): aparece no mes em que foi marcado e nao se repete no
+     seguinte. */
   const toggleListDone = (kind, id) => {
-    const doneAt = kind === "wish" ? doneDateForMonth(month) : todayISO();
+    const doneAt = doneDateForMonth(month);
     listSetter(kind)((prev) => prev.map((i) => (i.id === id ? { ...i, doneAt: i.doneAt ? null : doneAt } : i)));
   };
 

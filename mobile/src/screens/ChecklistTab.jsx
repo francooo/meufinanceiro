@@ -115,19 +115,21 @@ export default function ChecklistTab({ kind, items, month, selecting, isSelected
   const { colors } = useTheme();
   const cfg = KINDS[kind];
   const isWish = kind === "wish";
-  /* Desejos seguem o MES ABERTO: realizado aparece so no mes do doneAt, numa
-     secao aberta; os de outros meses ficam no historico recolhido. Mercado e
-     Farmacia continuam globais. Espelho de Desejos em src/web/screens/Listas.jsx. */
+  /* As TRES listas seguem o MES ABERTO: o item nao marcado aparece todo mes; o
+     marcado (realizado/comprado) aparece so no mes do doneAt e nao se repete no
+     seguinte. Os de outros meses ficam no historico recolhido — nada e apagado.
+     Espelho de Desejos e ListaCompras em src/web/screens/Listas.jsx. */
   const [showDone, setShowDone] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [menu, setMenu] = useState(null);
   const { pending, done, totalPending, history = [] } = useMemo(
-    () => (isWish && month ? wishesForMonth(items, month) : splitChecklist(items)),
-    [items, isWish, month]
+    () => (month ? wishesForMonth(items, month) : splitChecklist(items)),
+    [items, month]
   );
-  const doneElsewhere = isWish ? history.filter((h) => h.month !== month) : [];
-  /* Vazio de verdade so sem pendentes E sem nada realizado em mes nenhum. */
-  const isEmpty = isWish ? pending.length === 0 && history.length === 0 : pending.length === 0 && done.length === 0;
+  const doneElsewhere = month ? history.filter((h) => h.month !== month) : [];
+  /* Vazio de verdade so sem pendentes E sem nada marcado em mes nenhum. */
+  const isEmpty = pending.length === 0 && done.length === 0 && history.length === 0;
+  const doneWord = isWish ? "realizados" : "comprados";
   /* So os pendentes arrastam: os feitos ficam embaixo, estaticos. Desligado em
      modo selecao, como nas outras abas. */
   const canDrag = !!onReorder && !selecting && pending.length > 1;
@@ -151,7 +153,7 @@ export default function ChecklistTab({ kind, items, month, selecting, isSelected
       <PageHeader
         title={cfg.title}
         subtitle={cfg.subtitle}
-        action={onClearDone ? <Button label="Limpar" icon={Trash2} variant="gold" size="sm" onPress={onClearDone} disabled={done.length === 0} /> : null}
+        action={onClearDone ? <Button label="Limpar" icon={Trash2} variant="gold" size="sm" onPress={onClearDone} disabled={history.length === 0 && done.length === 0} /> : null}
       />
 
       {selecting ? (
@@ -181,8 +183,8 @@ export default function ChecklistTab({ kind, items, month, selecting, isSelected
             <View className="px-4 pt-4">
               <SectionTitle>{cfg.section}</SectionTitle>
             </View>
-            {pending.length === 0 && isWish ? (
-              <Text className="font-brand text-[14px] text-muted px-4 pb-4">Todos os desejos foram realizados.</Text>
+            {pending.length === 0 ? (
+              <Text className="font-brand text-[14px] text-muted px-4 pb-4">{isWish ? "Todos os desejos foram realizados." : "Tudo comprado."}</Text>
             ) : null}
             {pending.length > 0 ? (
               <View className="border-t border-line">
@@ -198,7 +200,7 @@ export default function ChecklistTab({ kind, items, month, selecting, isSelected
                 <Touchable variant="row" onPress={() => setShowDone((v) => !v)} accessibilityState={{ expanded: showDone }} className="flex-row items-center gap-2 px-4 h-12">
                   {showDone ? <ChevronDown size={17} color={colors.ink} strokeWidth={STROKE} /> : <ChevronRight size={17} color={colors.ink} strokeWidth={STROKE} />}
                   <Text className="font-brand-medium text-[14px] text-ink">
-                    {isWish ? `Realizados em ${monthName(month)}` : cfg.done} ({done.length})
+                    {month ? `${cfg.done} em ${monthName(month)}` : cfg.done} ({done.length})
                   </Text>
                 </Touchable>
                 {showDone ? done.map((it, idx) => renderRow(it, idx)) : null}
@@ -209,7 +211,7 @@ export default function ChecklistTab({ kind, items, month, selecting, isSelected
                 <Touchable variant="row" onPress={() => setShowHistory((v) => !v)} accessibilityState={{ expanded: showHistory }} className="flex-row items-center gap-2 px-4 h-12">
                   {showHistory ? <ChevronDown size={17} color={colors.muted} strokeWidth={STROKE} /> : <ChevronRight size={17} color={colors.muted} strokeWidth={STROKE} />}
                   <Text className="font-brand-medium text-[14px] text-muted">
-                    {showHistory ? "Ocultar realizados de outros meses" : "Ver todos os realizados"}
+                    {showHistory ? `Ocultar ${doneWord} de outros meses` : `Ver todos os ${doneWord}`}
                   </Text>
                 </Touchable>
                 {showHistory

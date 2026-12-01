@@ -1071,10 +1071,14 @@ export default function App() {
     else if (kind === "wish") saveWish(data);
     else saveShoppingItem(kind, data);
   };
+  /* Comprado com um mês aberto ganha uma data DENTRO desse mês (como os
+     desejos): o item aparece no mês em que foi marcado e não se repete no
+     seguinte. */
   const toggleShoppingItemDone = (listType, id) => {
+    const doneAt = doneDateForMonth(month);
     setShoppingLists((prev) => ({
       ...prev,
-      [listType]: prev[listType].map((it) => (it.id === id ? { ...it, doneAt: it.doneAt ? null : todayISO() } : it)),
+      [listType]: prev[listType].map((it) => (it.id === id ? { ...it, doneAt: it.doneAt ? null : doneAt } : it)),
     }));
   };
   const clearDoneShoppingItems = (listType) => {
@@ -1347,6 +1351,7 @@ export default function App() {
                 key={tab}
                 kind={tab}
                 items={shoppingLists[tab]}
+                month={month}
                 onAdd={() => setModal({ mode: tab, item: null })}
                 onEdit={(item) => setModal({ mode: tab, item })}
                 onDelete={askDelete(tab)}

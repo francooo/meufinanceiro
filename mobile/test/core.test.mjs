@@ -286,3 +286,20 @@ test("assistente: só vira cartão sem pendências e com ação conhecida", () =
   assert.equal(isActionable({ action: "outra", missing: [] }), false);
   assert.equal(isActionable(null), false);
 });
+
+/* ---------- mercado e farmácia também seguem o mês aberto ---------- */
+test("lista de compras: comprado num mês não se repete no seguinte; não comprado continua", () => {
+  const items = [
+    { id: "leite", title: "Leite", value: 6 },
+    { id: "pao", title: "Pão", value: 9, doneAt: "2030-11-20" },
+    { id: "cafe", title: "Café", value: 25, doneAt: "2030-12-03" },
+  ];
+  const nov = wishesForMonth(items, "2030-11");
+  assert.deepEqual(nov.pending.map((i) => i.id), ["leite"]);
+  assert.deepEqual(nov.done.map((i) => i.id), ["pao"]);
+  const dez = wishesForMonth(items, "2030-12");
+  assert.deepEqual(dez.pending.map((i) => i.id), ["leite"], "o não comprado aparece de novo");
+  assert.deepEqual(dez.done.map((i) => i.id), ["cafe"], "o pão de novembro não se repete");
+  assert.deepEqual(dez.history.map((h) => h.month), ["2030-12", "2030-11"], "nada é apagado: fica no histórico");
+  assert.equal(dez.totalPending, 6);
+});
