@@ -35,6 +35,29 @@ export const allPaymentMethods = (extra = []) => [
   ...extra.filter((p) => !PAYMENT_METHODS.includes(p)),
 ];
 
+/* Icone pela MARCA que aparece no nome ("Cartão Nubank da Ana" usa o do Nubank),
+   nao mais por nomes pessoais. Mesma regra de paymentMethodMeta na web
+   (src/web/lib/catalog.jsx). `icon` e id: "pix" | "nubank" | "samsclub" sao
+   desenhos proprios (ui/PaymentIcon.jsx); os outros vem do lucide. */
+const PAYMENT_BRANDS = [
+  [/\bpix\b/i, { icon: "pix", color: "#77B6A8" }],
+  [/nubank/i, { icon: "nubank", color: "#820AD1" }],
+  [/sam'?s/i, { icon: "samsclub", color: "#0067A0" }],
+  [/renner/i, { icon: "Shirt", color: "#E4002B" }],
+];
+const PAYMENT_METHOD_FALLBACK_META = { icon: "CreditCard", color: "#64748B" };
+export const paymentMethodMeta = (name) =>
+  PAYMENT_BRANDS.find(([re]) => re.test(String(name || "")))?.[1] || PAYMENT_METHOD_FALLBACK_META;
+
+/* Tipos do cadastro (server/db.js PAYMENT_KINDS), com os rotulos da web. */
+export const PAYMENT_KIND_LABELS = {
+  card: "Cartão de crédito",
+  pix: "Pix",
+  debit: "Débito / boleto",
+  cash: "Dinheiro",
+  other: "Outra",
+};
+
 export const SERASA_CATS = [
   { name: "Cartão de crédito", color: "#D6493B", icon: "CreditCard" },
   { name: "Empréstimo", color: "#7A5AF8", icon: "HandCoins" },
