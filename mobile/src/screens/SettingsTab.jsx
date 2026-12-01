@@ -7,6 +7,7 @@ import { Field, SegmentedField, TextField } from "../ui/fields";
 import { Sheet } from "../ui/Sheet";
 import { store } from "../api/store";
 import { VersionFooter } from "../ui/VersionFooter";
+import PaymentMethodsPanel from "./PaymentMethodsPanel";
 import { initialsOf } from "../ui/shell";
 import { useTheme } from "../ui/theme";
 
@@ -55,7 +56,17 @@ function DeleteAccountSheet({ email, onClose, onDeleted }) {
   );
 }
 
-export default function SettingsTab({ email, onSignOut, onAccountDeleted, onBeforeReload }) {
+export default function SettingsTab({
+  email,
+  onSignOut,
+  onAccountDeleted,
+  onBeforeReload,
+  registry,
+  registryError,
+  onRetryRegistry,
+  onCreateMethod,
+  onUpdateMethod,
+}) {
   const { prefs, setPref } = useTheme();
   const [deleting, setDeleting] = useState(false);
   return (
@@ -80,6 +91,13 @@ export default function SettingsTab({ email, onSignOut, onAccountDeleted, onBefo
         <SegmentedField value={prefs.theme} options={THEMES} onSelect={(v) => setPref("theme", v)} />
         <Text className="font-brand text-[12px] text-muted mt-2">"Sistema" acompanha o modo claro/escuro do celular.</Text>
       </Panel>
+      <PaymentMethodsPanel
+        registry={registry}
+        error={registryError}
+        onRetry={onRetryRegistry}
+        onCreate={onCreateMethod}
+        onUpdate={onUpdateMethod}
+      />
       <Panel>
         <SectionTitle>Aplicativo</SectionTitle>
         <VersionFooter onBeforeReload={onBeforeReload} />

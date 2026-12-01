@@ -5,7 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { CalendarCheck, CreditCard, Heart, Layers, Pill, ReceiptText, ShoppingCart, Wallet, WifiOff } from "lucide-react-native";
 import { addMonths, monthKey, monthLabel, setHideValues, todayISO } from "../core/format";
 import { totalOf } from "../core/group";
-import { CATS, PAYMENT_METHODS, SERASA_CATS } from "../core/catalog";
+import { CATS, PAYMENT_METHODS, SERASA_CATS, allPaymentMethods } from "../core/catalog";
 import { buildCardsWithUsage, canAddCard, spentByPaymentMethod, unregisteredMethodSpend, upfrontByPaymentMethod } from "../core/cards";
 import { applyOrder, orderFromSequence, reorderWithin } from "../core/reorder";
 import { doneDateForMonth } from "../core/checklist";
@@ -36,6 +36,9 @@ import ChecklistModal from "../modals/ChecklistModal";
 import EntryModal from "../modals/EntryModal";
 import ConfirmModal from "../modals/ConfirmModal";
 import ScopeModal from "../modals/ScopeModal";
+import AssistantSheet from "../modals/AssistantSheet";
+import { AssistantFab, ASSISTANT_FAB_SPACE } from "../ui/AssistantFab";
+import { useAssistantChat } from "../hooks/useAssistantChat";
 
 export default function HomeScreen({ email, onSignOut }) {
   const [months, setMonths] = useState([]);
@@ -91,6 +94,12 @@ export default function HomeScreen({ email, onSignOut }) {
   /* Chamada ao servidor que precisa do autosave do mes JA gravado antes dela
      (ver o efeito logo depois de flushSave). */
   const [serverOp, setServerOp] = useState(null);
+  /* Cadastro de formas de pagamento (Configuracoes): null = carregando. */
+  const [registry, setRegistry] = useState(null);
+  const [registryError, setRegistryError] = useState("");
+  /* Assistente: a conversa vive aqui para sobreviver a fechar o painel. */
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const assistantChat = useAssistantChat(month);
 
   /* O mes corrente vive tambem num ref porque o listener de AppState e o
      carregamento assincrono precisam saber qual mes esta na tela sem virarem
@@ -555,6 +564,43 @@ export default function HomeScreen({ email, onSignOut }) {
     if (id) set((prev) => prev.map((e) => (e.id === id ? { ...e, ...data } : e)));
     else set((prev) => [...prev, buildNewEntry(mode, data, uid())]);
     setModal(null);
+
+    if (mode === "expense") registerTypedMethod(data.paymentMethod);
+  };
+
+  /* Forma de pagamento nova (digitada no formulario ou dita a assistente) entra
+     no cadastro da conta (web: saveEntry em meu-caixa.jsx). 409 = ja
+     cadastrada: ignorado, como pede a regra; qualquer outra falha avisa. */
+  const registerTypedMethod = (name) => {
+    const typed = String(name || "").trim();
+    const known = allPaymentMethods(extraPaymentMethods).some((p) => p.toLowerCase() === typed.toLowerCase());
+    if (!typed || known) return;
+    store
+      .createPaymentMethod({ name: typed })
+      .then(reloadPaymentMethods)
+      .catch((err) => {
+        if (err?.status === 409 || err?.message === "unauthorized") return;
+        Alert.alert("Forma de pagamento não cadastrada", `O gasto foi salvo, mas “${typed}” não entrou no cadastro: ${err?.message || "tente de novo."}`);
+      });
+  };
+
+  /* Confirmar da assistente: o mesmo caminho do formulario (o autosave grava).
+     Devolve se aplicou — offline ou sincronizando, avisa e nao marca o cartao. */
+  const confirmAssistantEntry = (kind, data) => {
+    if (!editable) {
+      Alert.alert(
+        offline ? "Sem conexão" : "Atualizando",
+        offline ? "Conecte-se à internet e puxe a tela para baixo antes de confirmar." : "Seus dados estão sendo atualizados. Tente de novo em instantes."
+      );
+      return false;
+    }
+    if (kind === "expense" || kind === "income") {
+      setterFor(kind)((prev) => [...prev, buildNewEntry(kind, data, uid())]);
+      if (kind === "expense") registerTypedMethod(data.paymentMethod);
+    } else {
+      listSetter(kind)((prev) => [...prev, { id: uid(), ...data, doneAt: null }]);
+    }
+    return true;
   };
 
   const removeEntry = (target = confirming, scopeChoice) => {
@@ -598,6 +644,47 @@ export default function HomeScreen({ email, onSignOut }) {
     setInstallments(null);
     loadInstallmentsView();
   }, [tab, loadInstallmentsView]);
+
+  /* ---------- formas de pagamento (cadastro) ---------- */
+  const loadRegistry = useCallback(async () => {
+    setRegistryError("");
+    try {
+      setRegistry(await store.loadPaymentRegistry());
+    } catch (err) {
+      if (err?.message !== "unauthorized") setRegistryError(err?.message || "Não foi possível carregar as formas de pagamento.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === "config") loadRegistry();
+  }, [tab, loadRegistry]);
+
+  /* Nomes dos seletores + cadastro, depois de qualquer mudanca. */
+  const reloadPaymentMethods = useCallback(async () => {
+    const [methods] = await Promise.all([store.loadPaymentMethods(), loadRegistry()]);
+    setSavedMethods(methods);
+  }, [loadRegistry]);
+
+  /* Erros sobem para o painel, que mostra a mensagem do servidor (409 incluso). */
+  const createPaymentMethod = async (body) => {
+    await store.createPaymentMethod(body);
+    await reloadPaymentMethods();
+  };
+
+  /* Renomear troca o nome em gastos, saldos e fechamentos NO SERVIDOR. Antes,
+     grava tudo o que esta pendente; depois, recarrega o mes e as colecoes —
+     senao o autosave mandaria de volta o nome antigo. */
+  const updatePaymentMethod = async (id, changes) => {
+    const current = (registry || []).find((r) => r.id === id);
+    const renaming = typeof changes.name === "string" && current && changes.name !== current.name;
+    if (renaming) await flushAll();
+    await store.updatePaymentMethod(id, changes);
+    if (renaming) {
+      await Promise.all([loadGlobals(), loadMonth(monthRef.current), loadRegistry()]);
+    } else {
+      await reloadPaymentMethods();
+    }
+  };
 
   /* Toque numa compra: vai para o mes da proxima parcela em aberto, na aba Gastos. */
   const openPurchaseMonth = (m) => {
@@ -695,7 +782,9 @@ export default function HomeScreen({ email, onSignOut }) {
     !selecting && tab !== "overview" && tab !== "cartoes" && tab !== "fechamento" && tab !== "config" && tab !== "parcelados";
   /* A barra de abas e irma do scroll (nao fica por cima), entao o espaco extra
      e so o do FAB ou da barra de soma, que flutuam acima dela. */
-  const bottomGap = selecting ? barHeight + 10 : fabVisible ? 56 + 14 : 0;
+  /* A assistente fica em todas as abas, menos durante a soma e o arraste. */
+  const assistantFabVisible = !selecting && !dragging;
+  const bottomGap = (selecting ? barHeight + 10 : fabVisible ? 56 + 14 : 0) + (assistantFabVisible ? ASSISTANT_FAB_SPACE : 0);
 
   const selProps = (kind) => ({
     selecting,
@@ -903,7 +992,17 @@ export default function HomeScreen({ email, onSignOut }) {
       onDragChange={setDragging}
     />
   ) : tab === "config" ? (
-    <SettingsTab email={email} onSignOut={signOutNow} onAccountDeleted={onSignOut} onBeforeReload={flushAll} />
+    <SettingsTab
+      email={email}
+      onSignOut={signOutNow}
+      onAccountDeleted={onSignOut}
+      onBeforeReload={flushAll}
+      registry={registry}
+      registryError={registryError}
+      onRetryRegistry={loadRegistry}
+      onCreateMethod={createPaymentMethod}
+      onUpdateMethod={updatePaymentMethod}
+    />
   ) : (
     <ChecklistTab
       key={tab}
@@ -978,6 +1077,10 @@ export default function HomeScreen({ email, onSignOut }) {
             SELECTION_SOURCES nao o registra — uma chave "card:" quebraria a soma. */}
         {fabVisible ? <SelectionFab onPress={() => setSelecting(true)} bottom={overlayBottom + 4} /> : null}
 
+        {assistantFabVisible ? (
+          <AssistantFab onPress={() => setAssistantOpen(true)} bottom={overlayBottom + 4 + (fabVisible ? ASSISTANT_FAB_SPACE : 0)} />
+        ) : null}
+
         {selecting ? (
           <SelectionBar
             onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)}
@@ -1000,7 +1103,7 @@ export default function HomeScreen({ email, onSignOut }) {
               dismissToast();
             }}
             onClose={dismissToast}
-            bottom={overlayBottom + (selecting ? barHeight + 8 : fabVisible ? 70 : 0)}
+            bottom={overlayBottom + (selecting ? barHeight + 8 : fabVisible ? 70 : 0) + (assistantFabVisible ? ASSISTANT_FAB_SPACE : 0)}
           />
         ) : null}
       </View>
@@ -1049,6 +1152,16 @@ export default function HomeScreen({ email, onSignOut }) {
       ) : null}
 
       <ConfirmModal visible={!!confirming} item={confirming?.item} onCancel={() => setConfirming(null)} onConfirm={() => removeEntry()} />
+
+      <AssistantSheet
+        visible={assistantOpen}
+        chat={assistantChat}
+        month={month}
+        months={months}
+        onClose={() => setAssistantOpen(false)}
+        onConfirm={confirmAssistantEntry}
+        onGoToMonth={switchMonth}
+      />
 
       <ScopeModal
         scope={scope}
