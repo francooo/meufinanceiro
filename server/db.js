@@ -548,6 +548,21 @@ async function syncGroupsInto(client, u, target, onlyGroups = null) {
       [u, e.group, number]
     );
     if (taken > 0) continue;
+    /* A mesma parcela ja esta no mes, mas em OUTRO grupo: mesma descricao,
+       mesmo numero e mesmo valor. Acontece quando a compra se partiu em dois
+       grupos (o encadeamento das parcelas antigas exige total, valor e
+       descricao iguais; editar o total num mes ja basta para quebrar). Criar
+       aqui duplicava o gasto (Emprestimo 3/22 e 3/36 lado a lado em 2026-12).
+       O valor entra na comparacao de proposito: compras diferentes com o
+       mesmo nome (dois emprestimos "Emprestimo atos") continuam sincronizando. */
+    const { rowCount: twin } = await client.query(
+      `SELECT 1 FROM expenses
+        WHERE user_email = $1 AND month = $2 AND installment_number = $3
+          AND description IS NOT DISTINCT FROM $4 AND value = $5::numeric
+        LIMIT 1`,
+      [u, target, number, e.description, e.value]
+    );
+    if (twin > 0) continue;
     await insertExpense(client, u, target, {
       id: randomUUID(),
       description: e.description,
