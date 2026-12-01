@@ -89,7 +89,11 @@ export const cardChargeOf = (e) => {
 };
 
 // Ordem manual primeiro (nulos por último), depois maior valor.
+/* Prioridade que ainda falta pagar vem antes de tudo no grupo; depois a ordem
+   manual e, sem ordem, o maior valor. */
+const urgent = (e) => !!e.priority && !e.paidAt;
 export const byOrderThenValue = (a, b) => {
+  if (urgent(a) !== urgent(b)) return urgent(a) ? -1 : 1;
   if (a.order != null && b.order != null) return a.order - b.order;
   if (a.order != null) return -1;
   if (b.order != null) return 1;

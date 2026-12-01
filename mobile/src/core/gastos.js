@@ -9,9 +9,11 @@ export function sortByValueSort(items, valueSort) {
   return items;
 }
 
-/* A ordem padrao da web: `order` manual primeiro (nulos por ultimo), depois
-   maior valor. Repetida em varios pontos do arquivo original. */
-const byOrderThenValue = (a, b) => {
+/* A ordem padrao da web (src/web/lib/catalog.jsx): prioridade que falta pagar
+   primeiro, depois `order` manual (nulos por ultimo), depois maior valor. */
+const urgent = (e) => !!e.priority && !e.paidAt;
+export const byOrderThenValue = (a, b) => {
+  if (urgent(a) !== urgent(b)) return urgent(a) ? -1 : 1;
   if (a.order != null && b.order != null) return a.order - b.order;
   if (a.order != null) return -1;
   if (b.order != null) return 1;
