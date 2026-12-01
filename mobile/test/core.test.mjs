@@ -184,3 +184,22 @@ test("desejos: a data de realizado cai dentro do mês aberto", () => {
   assert.equal(doneDateForMonth("2030-10", "2030-11-15"), "2030-10-31");
   assert.equal(doneDateForMonth("2031-02", "2030-11-15"), "2031-02-01");
 });
+
+/* ---------- lançamento novo e escopo de parcela (src/core/entry.js) ---------- */
+import { buildNewEntry, hasNextParcels } from "../src/core/entry.js";
+
+test("compra parcelada nova leva installmentGroup igual ao próprio id", () => {
+  const e = buildNewEntry("expense", { description: "TV", value: 200, installmentTotal: 10, installmentNumber: 1 }, "g-1", "2030-01-01T00:00:00Z");
+  assert.equal(e.id, "g-1");
+  assert.equal(e.installmentGroup, "g-1");
+  assert.equal(e.createdAt, "2030-01-01T00:00:00Z");
+  assert.equal(buildNewEntry("expense", { description: "Luz", value: 90 }, "g-2").installmentGroup, undefined, "sem parcelas, sem grupo");
+  assert.equal(buildNewEntry("income", { source: "X", value: 1, installmentTotal: 3 }, "g-3").installmentGroup, undefined, "só gasto");
+});
+
+test("escopo: só pergunta quando há parcelas seguintes", () => {
+  assert.equal(hasNextParcels({ installmentGroup: "g", installmentNumber: 4, installmentTotal: 10 }), true);
+  assert.equal(hasNextParcels({ installmentGroup: "g", installmentNumber: 10, installmentTotal: 10 }), false, "última parcela");
+  assert.equal(hasNextParcels({ installmentNumber: 1, installmentTotal: 10 }), false, "sem grupo (app antigo)");
+  assert.equal(hasNextParcels(null), false);
+});

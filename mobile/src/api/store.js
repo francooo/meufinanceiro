@@ -71,4 +71,51 @@ export const store = {
   },
   saveCardClosings: (month, items) =>
     request(`/api/card-closings?month=${encodeURIComponent(month)}`, { method: "PUT", body: { items } }),
+
+  /* ---------- compras parceladas (vinculo entre meses) ---------- */
+  /* Lanca em falha; quem chama mostra o erro. Sem cache: e a visao do servidor. */
+  loadInstallments: async () => {
+    const d = await request("/api/installments");
+    return Array.isArray(d.purchases) ? d.purchases : [];
+  },
+  /* "Esta e as proximas": aplica as mudancas da parcela fromNumber em diante.
+     Devolve os meses alterados, para descartar o cache deles. */
+  updateInstallmentsFrom: async (group, fromNumber, changes) => {
+    const d = await request(`/api/installments/${encodeURIComponent(group)}`, {
+      method: "PUT",
+      body: { fromNumber, changes },
+    });
+    return Array.isArray(d.months) ? d.months : [];
+  },
+  deleteInstallmentsFrom: async (group, fromNumber) => {
+    const d = await request(
+      `/api/installments/${encodeURIComponent(group)}?fromNumber=${encodeURIComponent(fromNumber)}`,
+      { method: "DELETE" }
+    );
+    return Array.isArray(d.months) ? d.months : [];
+  },
+
+  /* ---------- cadastro de formas de pagamento ---------- */
+  /* `registry` traz o cadastro completo, com as arquivadas; `methods` (acima)
+     continua sendo a lista de nomes que os seletores usam. */
+  loadPaymentRegistry: async () => {
+    const d = await request("/api/payment-methods");
+    return Array.isArray(d.registry) ? d.registry : [];
+  },
+  /* 409 = nome ja ativo; chega como err.status 409 com a mensagem do servidor. */
+  createPaymentMethod: (body) => request("/api/payment-methods", { method: "POST", body }),
+  updatePaymentMethod: (id, changes) =>
+    request(`/api/payment-methods/${encodeURIComponent(id)}`, { method: "PUT", body: changes }),
+
+  /* ---------- assistente (Groq, no servidor) ---------- */
+  /* A IA so PROPOE: { reply, proposal? }. Quem grava e o HomeScreen, pelo mesmo
+     caminho do formulario, depois do toque em Confirmar. */
+  assistantChat: ({ messages, month, today }) =>
+    request("/api/assistant/chat", { method: "POST", body: { messages, month, today } }),
+  /* `uri` e o .m4a do expo-audio. Devolve { text }. */
+  assistantTranscribe: (uri) => {
+    const form = new FormData();
+    form.append("audio", { uri, name: "audio.m4a", type: "audio/m4a" });
+    return request("/api/assistant/transcribe", { method: "POST", body: form });
+  },
 };
