@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, GripVertical, Heart, Info, Penc
 import { ActionMenu, Button, Checkbox, Chip, EmptyState, IconAction, IconBubble, PageHeader, Panel, PanelTitle } from "../ui/core.jsx";
 import { fmt, formatDateBR, monthLabel, monthName, sumValues } from "../lib/format.js";
 import { BigAmount, SelectionBanner, SummaryLabel, SummaryMeta } from "./shared.jsx";
+import { wishesForMonth } from "../lib/wishes.js";
 
 function ListSummary({ icon, label, total, meta }) {
   return (
@@ -178,11 +179,16 @@ const LIST_CFG = {
   farmacia: { title: "Farmácia", subtitle: "Seus itens de farmácia do mês", icon: Pill, rowIcon: Pill, doneLabel: "Comprado" },
 };
 
-export function ListaCompras({ kind, items, onAdd, onEdit, onDelete, onToggleDone, onClearDone, selecting, isSelected, onToggleSelect }) {
+/* Mercado e Farmácia seguem o MÊS ABERTO, como os Desejos: o item não comprado
+   continua aparecendo todo mês; o comprado aparece só no mês em que foi
+   comprado (o mês do doneAt) e não se repete no seguinte. Os de outros meses
+   ficam em "Ver todos os comprados", recolhido — nada é apagado. */
+export function ListaCompras({ kind, items, month, onAdd, onEdit, onDelete, onToggleDone, onClearDone, selecting, isSelected, onToggleSelect }) {
   const cfg = LIST_CFG[kind];
   const [showDone, setShowDone] = useState(true);
-  const pending = items.filter((it) => !it.doneAt);
-  const done = items.filter((it) => it.doneAt);
+  const [showHistory, setShowHistory] = useState(false);
+  const { pending, done, history } = wishesForMonth(items, month);
+  const doneElsewhere = history.filter((h) => h.month !== month);
 
   const row = (it, idx, isDone) => (
     <div key={it.id} className="group flex items-center gap-3 sm:gap-4 py-3.5 border-t border-line first:border-t-0">
@@ -222,7 +228,7 @@ export function ListaCompras({ kind, items, onAdd, onEdit, onDelete, onToggleDon
           <>
             <Button icon={Plus} size="lg" onClick={onAdd}>Novo item</Button>
             {onClearDone && (
-              <Button variant="secondary" icon={Trash2} size="lg" onClick={onClearDone} disabled={done.length === 0} title="Remove os itens já comprados">
+              <Button variant="secondary" icon={Trash2} size="lg" onClick={onClearDone} disabled={history.length === 0} title="Remove os itens já comprados">
                 Limpar
               </Button>
             )}
@@ -239,7 +245,7 @@ export function ListaCompras({ kind, items, onAdd, onEdit, onDelete, onToggleDon
           meta={`${pending.length} ${pending.length === 1 ? "item" : "itens"} na lista`}
         />
       )}
-      {items.length === 0 ? (
+      {pending.length === 0 && history.length === 0 ? (
         <Panel>
           <EmptyState icon={cfg.icon} title="Nenhum item na lista" text="Adicione o que você precisa comprar." action={<Button icon={Plus} size="lg" onClick={onAdd}>Novo item</Button>} />
         </Panel>
@@ -250,9 +256,24 @@ export function ListaCompras({ kind, items, onAdd, onEdit, onDelete, onToggleDon
           {done.length > 0 && (
             <div className="mt-2 border-t border-line pt-3">
               <button type="button" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone} className="flex items-center gap-2 text-[15px] text-ink py-1">
-                <ChevronDown size={18} className={"transition-transform " + (showDone ? "" : "-rotate-90")} /> Comprados ({done.length})
+                <ChevronDown size={18} className={"transition-transform " + (showDone ? "" : "-rotate-90")} /> Comprados em {month ? monthName(`${month}-01`) : "este mês"} ({done.length})
               </button>
               {showDone && <div className="mt-1">{done.map((it, i) => row(it, i, true))}</div>}
+            </div>
+          )}
+          {doneElsewhere.length > 0 && (
+            <div className="mt-2 border-t border-line pt-3">
+              <button type="button" onClick={() => setShowHistory((v) => !v)} aria-expanded={showHistory} className="flex items-center gap-2 text-[14px] text-muted hover:text-ink py-1">
+                <ChevronDown size={16} className={"transition-transform " + (showHistory ? "" : "-rotate-90")} />
+                {showHistory ? "Ocultar comprados de outros meses" : "Ver todos os comprados"}
+              </button>
+              {showHistory &&
+                doneElsewhere.map((h) => (
+                  <div key={h.month} className="mt-3">
+                    <p className="text-[13px] font-medium text-muted uppercase tracking-wide">{monthLabel(h.month)}</p>
+                    {h.items.map((it, i) => row(it, i, true))}
+                  </div>
+                ))}
             </div>
           )}
         </Panel>
