@@ -23,6 +23,7 @@ import { CartoesSaldos, CartoesFechamentos } from "./src/web/screens/Cartoes.jsx
 import { Desejos, ListaCompras } from "./src/web/screens/Listas.jsx";
 import Parcelados from "./src/web/screens/Parcelados.jsx";
 import { installmentChanges } from "./src/web/lib/installments.js";
+import { doneDateForMonth, wishesForMonth } from "./src/web/lib/wishes.js";
 import {
   ExpenseModal, IncomeModal, DebtModal, CardModal, BalanceModal, ClosingModal,
   WishModal, ShoppingItemModal, PairModal,
@@ -728,11 +729,10 @@ export default function App() {
       if (b.order != null) return 1;
       return a.title.localeCompare(b.title);
     };
-    return {
-      pending: wishlist.filter((w) => !w.doneAt).sort(sortFn),
-      done: wishlist.filter((w) => w.doneAt).sort(sortFn),
-    };
-  }, [wishlist]);
+    // pendentes sempre; realizados só no mês em que foram realizados (o mês aberto)
+    const view = wishesForMonth(wishlist, month);
+    return { ...view, pending: [...view.pending].sort(sortFn), done: [...view.done].sort(sortFn) };
+  }, [wishlist, month]);
 
   const serasaGrouped = useMemo(() => {
     const m = new Map();
@@ -972,7 +972,7 @@ export default function App() {
   };
   const toggleWishDone = (id) => {
     setWishlist((prev) =>
-      prev.map((w) => (w.id === id ? { ...w, doneAt: w.doneAt ? null : todayISO() } : w))
+      prev.map((w) => (w.id === id ? { ...w, doneAt: w.doneAt ? null : doneDateForMonth(month) } : w))
     );
   };
   const moveWish = (id, direction) => {
@@ -1262,6 +1262,8 @@ export default function App() {
               <Desejos
                 pending={wishGrouped.pending}
                 done={wishGrouped.done}
+                history={wishGrouped.history}
+                month={month}
                 onAdd={() => setModal({ mode: "wish", item: null })}
                 onEdit={(item) => setModal({ mode: "wish", item })}
                 onDelete={askDelete("wish")}

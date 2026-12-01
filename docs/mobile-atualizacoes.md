@@ -119,4 +119,42 @@ Cada bloco abaixo corresponde a um PR do site. Ao terminar tudo, gerar a build *
 
 ---
 
+## Bloco 3: desejos realizados ficam no mês em que foram realizados
+
+### Servidor
+
+Nada mudou. A regra usa o `doneAt` que o desejo já tem.
+
+### Regra
+
+A aba Desejos passa a seguir o **mês aberto**:
+- **Pendentes:** aparecem sempre.
+- **Realizados:** aparecem só quando o mês aberto é o mês do `doneAt`, na seção "Realizados em <mês>", **aberta** por padrão. No mês seguinte saem da lista, porque já foram realizados.
+- **"Ver todos os realizados":** link recolhido com o histórico dos outros meses, agrupado por mês, do mais recente para o mais antigo.
+- **Marcar como realizado com um mês aberto:** `doneAt` recebe uma data **dentro desse mês**, para o item continuar visível onde foi marcado:
+  - hoje, no mês corrente;
+  - o último dia do mês, num mês passado;
+  - o dia 1, num mês futuro.
+- **Totais:** somam só os pendentes, como antes.
+- **Mercado e Farmácia:** continuam globais, sem mudança.
+
+### O que fazer no celular
+
+1. **Lógica: já feita.** `wishesForMonth(items, month)` e `doneDateForMonth(month, today?)` ficam em `mobile/src/core/checklist.js` (espelho web: `src/web/lib/wishes.js`), com testes em `mobile/test/core.test.mjs`.
+   - `wishesForMonth` devolve `{ pending, done, history: [{ month, items }], totalPending }`.
+   - `done` já vem filtrado pelo mês.
+
+2. **`ChecklistTab` com `kind="wish"`** (`mobile/src/screens/ChecklistTab.jsx`): receber `month` do `HomeScreen` e usar `wishesForMonth` no lugar de `splitChecklist`.
+   - Seção "Realizados em <mês>" aberta por padrão (hoje começa fechada para desejos, ~linha 117).
+   - Linha recolhida "Ver todos os realizados" com `history` menos o mês aberto, cada mês com um título (ex.: "Outubro de 2026").
+   - Web de referência: `Desejos` em `src/web/screens/Listas.jsx`.
+
+3. **Toggle** (`toggleListDone` no `HomeScreen`, ~linha 786): para desejos, usar `doneDateForMonth(month)` em vez de hoje.
+   - Mercado e Farmácia continuam com hoje.
+   - Web: `toggleWishDone` em `meu-caixa.jsx`.
+
+4. **Estado vazio:** "Nenhum desejo cadastrado" só quando não há pendentes **e** o histórico está vazio.
+
+---
+
 <!-- Os próximos blocos (Prioridade, Desejos por mês, Cadastro de formas de pagamento) são acrescentados aqui conforme forem feitos no site. -->

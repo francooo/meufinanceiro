@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, GripVertical, Heart, Info, Pencil, Pill, Plus, ShoppingBasket, ShoppingCart, Sparkles, Trash2 } from "lucide-react";
 import { ActionMenu, Button, Checkbox, Chip, EmptyState, IconAction, IconBubble, PageHeader, Panel, PanelTitle } from "../ui/core.jsx";
-import { fmt, formatDateBR, monthName, sumValues } from "../lib/format.js";
+import { fmt, formatDateBR, monthLabel, monthName, sumValues } from "../lib/format.js";
 import { BigAmount, SelectionBanner, SummaryLabel, SummaryMeta } from "./shared.jsx";
 
 function ListSummary({ icon, label, total, meta }) {
@@ -31,11 +31,14 @@ function wishTag(w) {
   return w.note || "Sem data";
 }
 
-export function Desejos({ pending, done, onAdd, onEdit, onDelete, onToggleDone, onMove, onReorder, selecting, isSelected, onToggleSelect }) {
+export function Desejos({ pending, done, history = [], month, onAdd, onEdit, onDelete, onToggleDone, onMove, onReorder, selecting, isSelected, onToggleSelect }) {
   const [dragId, setDragId] = useState(null);
   const [overIdx, setOverIdx] = useState(null);
-  const [showDone, setShowDone] = useState(false);
+  // os realizados deste mês ficam à mostra; o histórico inteiro, recolhido
+  const [showDone, setShowDone] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
   const total = sumValues(pending);
+  const doneElsewhere = history.filter((h) => h.month !== month);
 
   // Arrastar e soltar (HTML5): solta antes do item sob o cursor; "…" oferece o
   // mesmo pelo teclado (mover para cima/baixo).
@@ -129,7 +132,7 @@ export function Desejos({ pending, done, onAdd, onEdit, onDelete, onToggleDone, 
       ) : (
         <ListSummary icon={Heart} label="Total desejado" total={total} meta={`${count} ${count === 1 ? "objetivo" : "objetivos"}`} />
       )}
-      {pending.length === 0 && done.length === 0 ? (
+      {pending.length === 0 && history.length === 0 ? (
         <Panel>
           <EmptyState icon={Heart} title="Nenhum desejo cadastrado" text="Adicione um objetivo à sua lista de prioridades." action={<Button icon={Plus} size="lg" onClick={onAdd}>Novo desejo</Button>} />
         </Panel>
@@ -144,9 +147,24 @@ export function Desejos({ pending, done, onAdd, onEdit, onDelete, onToggleDone, 
           {done.length > 0 && (
             <div className="mt-2 border-t border-line pt-3">
               <button type="button" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone} className="flex items-center gap-2 text-[15px] text-ink py-1">
-                <ChevronDown size={18} className={"transition-transform " + (showDone ? "" : "-rotate-90")} /> Realizados ({done.length})
+                <ChevronDown size={18} className={"transition-transform " + (showDone ? "" : "-rotate-90")} /> Realizados em {month ? monthName(`${month}-01`) : "este mês"} ({done.length})
               </button>
               {showDone && <div className="mt-1">{done.map((w, i) => row(w, i, true))}</div>}
+            </div>
+          )}
+          {doneElsewhere.length > 0 && (
+            <div className="mt-2 border-t border-line pt-3">
+              <button type="button" onClick={() => setShowHistory((v) => !v)} aria-expanded={showHistory} className="flex items-center gap-2 text-[14px] text-muted hover:text-ink py-1">
+                <ChevronDown size={16} className={"transition-transform " + (showHistory ? "" : "-rotate-90")} />
+                {showHistory ? "Ocultar realizados de outros meses" : "Ver todos os realizados"}
+              </button>
+              {showHistory &&
+                doneElsewhere.map((h) => (
+                  <div key={h.month} className="mt-3">
+                    <p className="text-[13px] font-medium text-muted uppercase tracking-wide">{monthLabel(h.month)}</p>
+                    {h.items.map((w, i) => row(w, i, true))}
+                  </div>
+                ))}
             </div>
           )}
         </Panel>
