@@ -8,6 +8,7 @@ import { totalOf } from "../core/group";
 import { CATS, PAYMENT_METHODS, SERASA_CATS } from "../core/catalog";
 import { buildCardsWithUsage, canAddCard, spentByPaymentMethod, unregisteredMethodSpend, upfrontByPaymentMethod } from "../core/cards";
 import { applyOrder, orderFromSequence, reorderWithin } from "../core/reorder";
+import { doneDateForMonth } from "../core/checklist";
 import { pruneMonthKeys, selectionStats, toggleKey } from "../core/selection";
 import { uid } from "../core/uid";
 import { installmentChanges } from "../core/installments";
@@ -501,10 +502,13 @@ export default function HomeScreen({ email, onSignOut }) {
     setListModal(null);
   };
 
-  const toggleListDone = (kind, id) =>
-    listSetter(kind)((prev) =>
-      prev.map((i) => (i.id === id ? { ...i, doneAt: i.doneAt ? null : todayISO() } : i))
-    );
+  /* Desejo marcado com um mes aberto ganha uma data DENTRO desse mes (hoje no
+     corrente, ultimo dia num passado, dia 1 num futuro), para continuar visivel
+     onde foi marcado. Mercado e Farmacia seguem com hoje. */
+  const toggleListDone = (kind, id) => {
+    const doneAt = kind === "wish" ? doneDateForMonth(month) : todayISO();
+    listSetter(kind)((prev) => prev.map((i) => (i.id === id ? { ...i, doneAt: i.doneAt ? null : doneAt } : i)));
+  };
 
   const clearListDone = (kind) => listSetter(kind)((prev) => prev.filter((i) => !i.doneAt));
 
@@ -906,6 +910,7 @@ export default function HomeScreen({ email, onSignOut }) {
       kind={kindOf(tab)}
       {...selProps(kindOf(tab))}
       items={listItems(kindOf(tab))}
+      month={month}
       onAdd={guard(() => setListModal({ kind: kindOf(tab), item: null }))}
       onEdit={guard((i) => setListModal({ kind: kindOf(tab), item: i }))}
       onDelete={guard((i) => setConfirming({ mode: kindOf(tab), item: i }))}

@@ -4,8 +4,8 @@ import { memo, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { Check, ChevronDown, ChevronRight, GripVertical, Heart, Info, MoreHorizontal as MoreIcon, Pencil, Pill, Plus, ShoppingBasket, ShoppingCart, Sparkles, Trash2 } from "lucide-react-native";
 import { Touchable } from "../ui/Touchable";
-import { fmt, formatDateBR, monthName } from "../core/format";
-import { splitChecklist } from "../core/checklist";
+import { fmt, formatDateBR, monthLabel, monthName } from "../core/format";
+import { splitChecklist, wishesForMonth } from "../core/checklist";
 import { ActionSheet, BigAmount, Button, Chip, EmptyState, IconBubble, IconButton, PageHeader, Panel, SectionTitle } from "../ui/kit";
 import { SelectCheckbox, SelectionHint } from "../ui/SelectionBar";
 import { DraggableList } from "../ui/DraggableList";
@@ -111,12 +111,23 @@ const ListRow = memo(function ListRow({ item, kind, rank, onToggleDone, onMore, 
   );
 });
 
-export default function ChecklistTab({ kind, items, selecting, isSelected, onToggleSelect, onAdd, onEdit, onDelete, onToggleDone, onClearDone, onReorder, onDragChange }) {
+export default function ChecklistTab({ kind, items, month, selecting, isSelected, onToggleSelect, onAdd, onEdit, onDelete, onToggleDone, onClearDone, onReorder, onDragChange }) {
   const { colors } = useTheme();
   const cfg = KINDS[kind];
-  const [showDone, setShowDone] = useState(kind !== "wish");
+  const isWish = kind === "wish";
+  /* Desejos seguem o MES ABERTO: realizado aparece so no mes do doneAt, numa
+     secao aberta; os de outros meses ficam no historico recolhido. Mercado e
+     Farmacia continuam globais. Espelho de Desejos em src/web/screens/Listas.jsx. */
+  const [showDone, setShowDone] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
   const [menu, setMenu] = useState(null);
-  const { ordered, pending, done, totalPending } = useMemo(() => splitChecklist(items), [items]);
+  const { pending, done, totalPending, history = [] } = useMemo(
+    () => (isWish && month ? wishesForMonth(items, month) : splitChecklist(items)),
+    [items, isWish, month]
+  );
+  const doneElsewhere = isWish ? history.filter((h) => h.month !== month) : [];
+  /* Vazio de verdade so sem pendentes E sem nada realizado em mes nenhum. */
+  const isEmpty = isWish ? pending.length === 0 && history.length === 0 : pending.length === 0 && done.length === 0;
   /* So os pendentes arrastam: os feitos ficam embaixo, estaticos. Desligado em
      modo selecao, como nas outras abas. */
   const canDrag = !!onReorder && !selecting && pending.length > 1;
@@ -163,13 +174,16 @@ export default function ChecklistTab({ kind, items, selecting, isSelected, onTog
       <Button label={cfg.add} icon={Plus} size="lg" onPress={onAdd} />
 
       <Panel padded={false} className="overflow-hidden">
-        {ordered.length === 0 ? (
+        {isEmpty ? (
           <EmptyState icon={cfg.icon} title={cfg.empty} text="Toque em adicionar para começar a lista." action={<Button label="Adicionar primeiro item" icon={Plus} variant="gold" onPress={onAdd} />} />
         ) : (
           <>
             <View className="px-4 pt-4">
               <SectionTitle>{cfg.section}</SectionTitle>
             </View>
+            {pending.length === 0 && isWish ? (
+              <Text className="font-brand text-[14px] text-muted px-4 pb-4">Todos os desejos foram realizados.</Text>
+            ) : null}
             {pending.length > 0 ? (
               <View className="border-t border-line">
                 {canDrag ? (
@@ -184,10 +198,28 @@ export default function ChecklistTab({ kind, items, selecting, isSelected, onTog
                 <Touchable variant="row" onPress={() => setShowDone((v) => !v)} accessibilityState={{ expanded: showDone }} className="flex-row items-center gap-2 px-4 h-12">
                   {showDone ? <ChevronDown size={17} color={colors.ink} strokeWidth={STROKE} /> : <ChevronRight size={17} color={colors.ink} strokeWidth={STROKE} />}
                   <Text className="font-brand-medium text-[14px] text-ink">
-                    {cfg.done} ({done.length})
+                    {isWish ? `Realizados em ${monthName(month)}` : cfg.done} ({done.length})
                   </Text>
                 </Touchable>
                 {showDone ? done.map((it, idx) => renderRow(it, idx)) : null}
+              </View>
+            ) : null}
+            {doneElsewhere.length > 0 ? (
+              <View className="border-t border-line">
+                <Touchable variant="row" onPress={() => setShowHistory((v) => !v)} accessibilityState={{ expanded: showHistory }} className="flex-row items-center gap-2 px-4 h-12">
+                  {showHistory ? <ChevronDown size={17} color={colors.muted} strokeWidth={STROKE} /> : <ChevronRight size={17} color={colors.muted} strokeWidth={STROKE} />}
+                  <Text className="font-brand-medium text-[14px] text-muted">
+                    {showHistory ? "Ocultar realizados de outros meses" : "Ver todos os realizados"}
+                  </Text>
+                </Touchable>
+                {showHistory
+                  ? doneElsewhere.map((h) => (
+                      <View key={h.month}>
+                        <Text className="font-brand-semibold text-[12px] text-muted px-4 pt-3 pb-1 uppercase">{monthLabel(h.month)}</Text>
+                        {h.items.map((it, idx) => renderRow(it, idx))}
+                      </View>
+                    ))
+                  : null}
               </View>
             ) : null}
           </>
