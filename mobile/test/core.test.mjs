@@ -159,3 +159,28 @@ test("prioridade: pendente vem primeiro no grupo; paga volta à ordem normal", (
   ];
   assert.deepEqual([...items].sort(byOrderThenValue).map((e) => e.id), ["b", "a", "c"]);
 });
+
+/* ---------- desejos por mês (src/core/checklist.js) ---------- */
+import { doneDateForMonth, wishesForMonth } from "../src/core/checklist.js";
+
+test("desejos: realizado aparece só no mês em que foi realizado", () => {
+  const items = [
+    { id: "a", title: "Bicicleta", value: 1900 },
+    { id: "b", title: "Fone", value: 349, doneAt: "2030-11-20" },
+    { id: "c", title: "Mala", value: 200, doneAt: "2030-10-02" },
+  ];
+  const nov = wishesForMonth(items, "2030-11");
+  assert.deepEqual(nov.pending.map((w) => w.id), ["a"]);
+  assert.deepEqual(nov.done.map((w) => w.id), ["b"]);
+  assert.equal(nov.totalPending, 1900);
+  const dec = wishesForMonth(items, "2030-12");
+  assert.deepEqual(dec.pending.map((w) => w.id), ["a"]);
+  assert.deepEqual(dec.done, []);
+  assert.deepEqual(dec.history.map((h) => h.month), ["2030-11", "2030-10"]);
+});
+
+test("desejos: a data de realizado cai dentro do mês aberto", () => {
+  assert.equal(doneDateForMonth("2030-11", "2030-11-15"), "2030-11-15");
+  assert.equal(doneDateForMonth("2030-10", "2030-11-15"), "2030-10-31");
+  assert.equal(doneDateForMonth("2031-02", "2030-11-15"), "2031-02-01");
+});
