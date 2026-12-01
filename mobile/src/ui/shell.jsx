@@ -12,7 +12,7 @@ import { STROKE } from "./icons";
 
 export const SECTIONS = [
   { id: "inicio", label: "Início", icon: Home, tabs: ["overview"] },
-  { id: "lancamentos", label: "Lançamentos", icon: FileText, tabs: ["gastos", "ganhos"] },
+  { id: "lancamentos", label: "Lançamentos", icon: FileText, tabs: ["gastos", "ganhos", "parcelados"] },
   { id: "cartoes", label: "Cartões", icon: CreditCard, tabs: ["cartoes", "fechamento"] },
   { id: "dividas", label: "Dívidas", icon: BarChart3, tabs: ["serasa"] },
   { id: "mais", label: "Mais", icon: MoreHorizontal, tabs: ["desejos", "mercado", "farmacia", "config"] },

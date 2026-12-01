@@ -117,7 +117,7 @@ function UpcomingCard({ expenses, incomes, onGo, onEditItem }) {
           return (
             <Touchable key={`${it.kind}-${it.id}`} variant="row" onPress={() => onEditItem(it.kind, it.item)} className="flex-row items-center gap-3 py-2.5">
               <Text className={"w-12 text-[12px] " + (it.overdue ? "font-brand-semibold text-coral" : "font-brand text-muted")} style={NUM}>
-                {formatDayMonth(it.date)}
+                {it.date ? formatDayMonth(it.date) : "—"}
               </Text>
               <View className="items-center w-3 self-stretch justify-center">
                 {idx > 0 ? <View className="absolute top-0 h-1/2 w-px bg-line" /> : null}
@@ -130,6 +130,7 @@ function UpcomingCard({ expenses, incomes, onGo, onEditItem }) {
                   {it.title}
                 </Text>
                 <Text className="font-brand text-[12px] text-muted" numberOfLines={1}>
+                  {it.priority ? <Text className="font-brand-medium text-coral">Prioridade · </Text> : null}
                   {it.overdue ? <Text className="text-coral">Vencido · </Text> : null}
                   {it.subtitle}
                 </Text>

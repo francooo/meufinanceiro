@@ -5,8 +5,10 @@ import { addDaysISO, todayISO } from "./format.js";
 
 const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 
-/* Ganhos a receber e contas a pagar dos proximos 7 dias. Gasto vencido e nao
-   pago entra no topo: e o alerta que os avisos antigos davam. */
+/* Ganhos a receber e contas a pagar dos proximos 7 dias. Prioridade nao paga
+   entra mesmo sem vencimento ou vencendo depois da semana, e fica no topo;
+   depois o gasto vencido, que e o alerta que os avisos antigos davam.
+   Espelho de UpcomingCard em meu-caixa.jsx. Sem vencimento, date = "". */
 export function buildUpcoming(expenses, incomes, today = todayISO(), limit = 5) {
   const until = addDaysISO(today, 7);
   const inc = incomes
@@ -21,21 +23,23 @@ export function buildUpcoming(expenses, incomes, today = todayISO(), limit = 5) 
       item: i,
     }));
   const exp = expenses
-    .filter((e) => !e.paidAt && e.dueDate && e.dueDate <= until)
+    .filter((e) => !e.paidAt && ((e.dueDate && e.dueDate <= until) || e.priority))
     .map((e) => ({
       kind: "expense",
       id: e.id,
-      date: e.dueDate,
-      overdue: e.dueDate < today,
+      date: e.dueDate || "",
+      overdue: !!e.dueDate && e.dueDate < today,
+      priority: !!e.priority,
       title: e.description,
       subtitle: e.category,
       category: e.category,
       value: e.value,
       item: e,
     }));
-  const overdue = exp.filter((x) => x.overdue).sort(byDate);
-  const upcoming = [...inc, ...exp.filter((x) => !x.overdue)].sort(byDate);
-  return [...overdue, ...upcoming].slice(0, limit);
+  const priority = exp.filter((x) => x.priority).sort(byDate);
+  const overdue = exp.filter((x) => !x.priority && x.overdue).sort(byDate);
+  const upcoming = [...inc, ...exp.filter((x) => !x.priority && !x.overdue)].sort(byDate);
+  return [...priority, ...overdue, ...upcoming].slice(0, limit);
 }
 
 /* Rosca: as 3 maiores categorias + "Outros" (so com mais de 4). Porcentagens

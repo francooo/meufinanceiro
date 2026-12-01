@@ -2,16 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState, BackHandler, RefreshControl, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { StatusBar } from "expo-status-bar";
-import { CalendarCheck, CreditCard, Heart, Pill, ReceiptText, ShoppingCart, Wallet, WifiOff } from "lucide-react-native";
+import { CalendarCheck, CreditCard, Heart, Layers, Pill, ReceiptText, ShoppingCart, Wallet, WifiOff } from "lucide-react-native";
 import { addMonths, monthKey, monthLabel, setHideValues, todayISO } from "../core/format";
 import { totalOf } from "../core/group";
 import { CATS, PAYMENT_METHODS, SERASA_CATS } from "../core/catalog";
 import { buildCardsWithUsage, canAddCard, spentByPaymentMethod, unregisteredMethodSpend, upfrontByPaymentMethod } from "../core/cards";
 import { applyOrder, orderFromSequence, reorderWithin } from "../core/reorder";
+import { doneDateForMonth } from "../core/checklist";
 import { pruneMonthKeys, selectionStats, toggleKey } from "../core/selection";
 import { uid } from "../core/uid";
+import { installmentChanges } from "../core/installments";
+import { buildNewEntry, hasNextParcels } from "../core/entry";
 import { store } from "../api/store";
-import { monthKeyFor, readCache, writeCache } from "../api/cache";
+import { dropCache, monthKeyFor, readCache, writeCache } from "../api/cache";
 import { useDebouncedSave } from "../hooks/useDebouncedSave";
 import { useSaveStatus } from "../hooks/useSaveStatus";
 import { SelectionBar, SelectionFab } from "../ui/SelectionBar";
@@ -25,12 +28,14 @@ import SerasaTab from "./SerasaTab";
 import CartoesTab from "./CartoesTab";
 import FechamentoTab from "./FechamentoTab";
 import ChecklistTab from "./ChecklistTab";
+import ParceladosTab from "./ParceladosTab";
 import SettingsTab from "./SettingsTab";
 import CardModal, { BalanceModal } from "../modals/CardModal";
 import CardClosingModal from "../modals/CardClosingModal";
 import ChecklistModal from "../modals/ChecklistModal";
 import EntryModal from "../modals/EntryModal";
 import ConfirmModal from "../modals/ConfirmModal";
+import ScopeModal from "../modals/ScopeModal";
 
 export default function HomeScreen({ email, onSignOut }) {
   const [months, setMonths] = useState([]);
@@ -77,6 +82,15 @@ export default function HomeScreen({ email, onSignOut }) {
      "nao sincronizado" para a faixa nao piscar no segundo entre o cache e a rede. */
   const [offline, setOffline] = useState(false);
   const [creatingMonth, setCreatingMonth] = useState(false);
+  /* Compras parceladas: `scope` e a pergunta "so esta / esta e as proximas"
+     ({kind: "edit"|"delete", item, data?, changes?}); `installments` alimenta a
+     aba Parcelados (null = carregando). */
+  const [scope, setScope] = useState(null);
+  const [installments, setInstallments] = useState(null);
+  const [installmentsError, setInstallmentsError] = useState("");
+  /* Chamada ao servidor que precisa do autosave do mes JA gravado antes dela
+     (ver o efeito logo depois de flushSave). */
+  const [serverOp, setServerOp] = useState(null);
 
   /* O mes corrente vive tambem num ref porque o listener de AppState e o
      carregamento assincrono precisam saber qual mes esta na tela sem virarem
@@ -333,11 +347,45 @@ export default function HomeScreen({ email, onSignOut }) {
      desligado ate a rede responder — e o pendente do anterior ja foi flushado. */
   const monthSynced = !loading && !error && syncedMonth === month;
   const globalsReady = !loading && !error && globalsSynced;
+  /* O servidor mudou estes meses por conta propria (parcela criada, "esta e as
+     proximas"): o cache deles ficou velho e nao pode aparecer na proxima troca. */
+  const dropMonths = useCallback((list) => {
+    if (!Array.isArray(list)) return;
+    for (const m of list) dropCache(monthKeyFor(m));
+  }, []);
+
   const flushSave = useDebouncedSave(
     payload,
-    (snap) => track(store.save(snap.month, { expenses: snap.expenses, incomes: snap.incomes })),
+    (snap) =>
+      track(
+        store.save(snap.month, { expenses: snap.expenses, incomes: snap.incomes }).then((res) => {
+          dropMonths(res?.syncedMonths);
+          return res;
+        })
+      ),
     { enabled: monthSynced }
   );
+
+  /* Rotas que mudam o servidor por conta propria (parcelas de outros meses).
+     O efeito fica DEPOIS do autosave de proposito: efeitos rodam na ordem em que
+     sao declarados, entao quando a mudanca local e o pedido nascem no mesmo
+     render, o autosave ja congelou o estado novo e o flush abaixo grava ESSE
+     estado antes da chamada. Chamar flushSave() direto no handler gravaria o
+     estado de antes da mudanca. Depois, o mes e recarregado do servidor. */
+  useEffect(() => {
+    if (!serverOp) return;
+    setServerOp(null);
+    (async () => {
+      try {
+        await flushSave();
+        const changed = await serverOp.run();
+        dropMonths(changed);
+        await loadMonth(monthRef.current);
+      } catch (err) {
+        if (err?.message !== "unauthorized") Alert.alert(serverOp.failTitle, err?.message || "Tente novamente.");
+      }
+    })();
+  }, [serverOp, flushSave, dropMonths, loadMonth]);
 
   /* Serasa e colecao GLOBAL (sem mes) e tem endpoint proprio, entao seu
      autosave e separado do payload mensal. */
@@ -454,10 +502,13 @@ export default function HomeScreen({ email, onSignOut }) {
     setListModal(null);
   };
 
-  const toggleListDone = (kind, id) =>
-    listSetter(kind)((prev) =>
-      prev.map((i) => (i.id === id ? { ...i, doneAt: i.doneAt ? null : todayISO() } : i))
-    );
+  /* Desejo marcado com um mes aberto ganha uma data DENTRO desse mes (hoje no
+     corrente, ultimo dia num passado, dia 1 num futuro), para continuar visivel
+     onde foi marcado. Mercado e Farmacia seguem com hoje. */
+  const toggleListDone = (kind, id) => {
+    const doneAt = kind === "wish" ? doneDateForMonth(month) : todayISO();
+    listSetter(kind)((prev) => prev.map((i) => (i.id === id ? { ...i, doneAt: i.doneAt ? null : doneAt } : i)));
+  };
 
   const clearListDone = (kind) => listSetter(kind)((prev) => prev.filter((i) => !i.doneAt));
 
@@ -477,19 +528,81 @@ export default function HomeScreen({ email, onSignOut }) {
     setClosingModal(null);
   };
 
-  const saveEntry = (data, id) => {
-    const set = setterFor(modal.mode);
-    set((prev) =>
-      id
-        ? prev.map((e) => (e.id === id ? { ...e, ...data } : e))
-        : [...prev, { id: uid(), createdAt: new Date().toISOString(), ...data }]
-    );
+  /* `scopeChoice` ("only" | "next") vem do ScopeModal; `modeArg` tambem, porque
+     o modal do formulario ja foi fechado quando a pergunta e respondida.
+     Espelho de saveEntry em meu-caixa.jsx. */
+  const saveEntry = (data, id, scopeChoice, modeArg) => {
+    const mode = modeArg || modal.mode;
+    const set = setterFor(mode);
+
+    if (id && mode === "expense") {
+      const current = expenses.find((e) => e.id === id);
+      const changes = current ? installmentChanges(current, data) : null;
+      if (changes && !scopeChoice) {
+        setModal(null);
+        setScope({ kind: "edit", item: current, data, changes });
+        return;
+      }
+      if (changes && scopeChoice === "next") {
+        const { installmentGroup, installmentNumber } = current;
+        setServerOp({
+          failTitle: "Não foi possível alterar as próximas parcelas",
+          run: () => store.updateInstallmentsFrom(installmentGroup, installmentNumber, changes),
+        });
+      }
+    }
+
+    if (id) set((prev) => prev.map((e) => (e.id === id ? { ...e, ...data } : e)));
+    else set((prev) => [...prev, buildNewEntry(mode, data, uid())]);
     setModal(null);
   };
 
-  const removeEntry = () => {
-    setterFor(confirming.mode)((prev) => prev.filter((e) => e.id !== confirming.item.id));
+  const removeEntry = (target = confirming, scopeChoice) => {
+    const { mode, item } = target;
+    if (mode === "expense" && hasNextParcels(item) && !scopeChoice) {
+      setConfirming(null);
+      setScope({ kind: "delete", item });
+      return;
+    }
+    setterFor(mode)((prev) => prev.filter((e) => e.id !== item.id));
+    if (scopeChoice === "next") {
+      const { installmentGroup, installmentNumber } = item;
+      setServerOp({
+        failTitle: "Não foi possível excluir as próximas parcelas",
+        run: () => store.deleteInstallmentsFrom(installmentGroup, installmentNumber),
+      });
+    }
     setConfirming(null);
+  };
+
+  const answerScope = (choice) => {
+    const s = scope;
+    setScope(null);
+    if (!s || !choice) return;
+    if (s.kind === "edit") saveEntry(s.data, s.item.id, choice, "expense");
+    else removeEntry({ mode: "expense", item: s.item }, choice);
+  };
+
+  /* Aba Parcelados: sempre da rede ao entrar (e a visao de todos os meses). */
+  const loadInstallmentsView = useCallback(async () => {
+    setInstallmentsError("");
+    try {
+      setInstallments(await store.loadInstallments());
+    } catch (err) {
+      if (err?.message !== "unauthorized") setInstallmentsError(err?.message || "Não foi possível carregar as compras parceladas.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "parcelados") return;
+    setInstallments(null);
+    loadInstallmentsView();
+  }, [tab, loadInstallmentsView]);
+
+  /* Toque numa compra: vai para o mes da proxima parcela em aberto, na aba Gastos. */
+  const openPurchaseMonth = (m) => {
+    if (m && months.includes(m)) switchMonth(m);
+    setTab("gastos");
   };
 
   /* Recebe a lista JA agrupada e ordenada pela aba, nao a colecao inteira: e o
@@ -531,6 +644,11 @@ export default function HomeScreen({ email, onSignOut }) {
     setExpenses((prev) => prev.filter((e) => e.id !== item.id));
     setModal(null);
   };
+
+  /* Prioridade e decisao do mes: troca no estado e o autosave grava (web:
+     togglePriority em meu-caixa.jsx). */
+  const togglePriority = (item) =>
+    setExpenses((prev) => prev.map((e) => (e.id === item.id ? { ...e, priority: !e.priority } : e)));
 
   const togglePaid = (mode, id) =>
     setterFor(mode)((prev) =>
@@ -574,7 +692,7 @@ export default function HomeScreen({ email, onSignOut }) {
   /* Fechamento fica de fora do FAB de selecao: nao e item de fluxo de caixa e
      nao entra em SELECTION_SOURCES, igual a Cartoes. */
   const fabVisible =
-    !selecting && tab !== "overview" && tab !== "cartoes" && tab !== "fechamento" && tab !== "config";
+    !selecting && tab !== "overview" && tab !== "cartoes" && tab !== "fechamento" && tab !== "config" && tab !== "parcelados";
   /* A barra de abas e irma do scroll (nao fica por cima), entao o espaco extra
      e so o do FAB ou da barra de soma, que flutuam acima dela. */
   const bottomGap = selecting ? barHeight + 10 : fabVisible ? 56 + 14 : 0;
@@ -682,7 +800,15 @@ export default function HomeScreen({ email, onSignOut }) {
   const kindOf = (t) => (t === "desejos" ? "wish" : t);
   const subTabs =
     section === "lancamentos" ? (
-      <Segmented value={tab} onChange={setTab} options={[{ value: "gastos", label: "Gastos", icon: ReceiptText }, { value: "ganhos", label: "Ganhos", icon: Wallet }]} />
+      <Segmented
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: "gastos", label: "Gastos", icon: ReceiptText },
+          { value: "ganhos", label: "Ganhos", icon: Wallet },
+          { value: "parcelados", label: "Parcelados", icon: Layers },
+        ]}
+      />
     ) : section === "cartoes" ? (
       <Segmented value={tab} onChange={setTab} options={[{ value: "cartoes", label: "Saldos", icon: CreditCard }, { value: "fechamento", label: "Fechamentos", icon: CalendarCheck }]} />
     ) : section === "mais" && tab !== "config" ? (
@@ -722,6 +848,7 @@ export default function HomeScreen({ email, onSignOut }) {
       onEdit={guard((e) => setModal({ mode: "expense", item: e }))}
       onDelete={guard((e) => setConfirming({ mode: "expense", item: e }))}
       onTogglePaid={guard((e) => markPaid("expense", e))}
+      onTogglePriority={guard(togglePriority)}
       onMove={editable ? moveExpense : undefined}
       onReorder={editable ? reorderExpenses : undefined}
       onDragChange={setDragging}
@@ -738,6 +865,9 @@ export default function HomeScreen({ email, onSignOut }) {
       onReorder={editable ? reorderIncomes : undefined}
       onDragChange={setDragging}
     />
+  ) : tab === "parcelados" ? (
+    /* Ramo proprio ANTES do ChecklistTab, que e o ramo padrao do ternario. */
+    <ParceladosTab purchases={installments} error={installmentsError} onRetry={loadInstallmentsView} onOpenMonth={openPurchaseMonth} />
   ) : tab === "serasa" ? (
     <SerasaTab
       {...selProps("serasa")}
@@ -780,6 +910,7 @@ export default function HomeScreen({ email, onSignOut }) {
       kind={kindOf(tab)}
       {...selProps(kindOf(tab))}
       items={listItems(kindOf(tab))}
+      month={month}
       onAdd={guard(() => setListModal({ kind: kindOf(tab), item: null }))}
       onEdit={guard((i) => setListModal({ kind: kindOf(tab), item: i }))}
       onDelete={guard((i) => setConfirming({ mode: kindOf(tab), item: i }))}
@@ -917,7 +1048,14 @@ export default function HomeScreen({ email, onSignOut }) {
         />
       ) : null}
 
-      <ConfirmModal visible={!!confirming} item={confirming?.item} onCancel={() => setConfirming(null)} onConfirm={removeEntry} />
+      <ConfirmModal visible={!!confirming} item={confirming?.item} onCancel={() => setConfirming(null)} onConfirm={() => removeEntry()} />
+
+      <ScopeModal
+        scope={scope}
+        onOnlyThis={() => answerScope("only")}
+        onThisAndNext={() => answerScope("next")}
+        onCancel={() => answerScope(null)}
+      />
 
       <StatusBar style={dark ? "light" : "dark"} />
     </View>

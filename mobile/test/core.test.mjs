@@ -184,3 +184,58 @@ test("desejos: a data de realizado cai dentro do mês aberto", () => {
   assert.equal(doneDateForMonth("2030-10", "2030-11-15"), "2030-10-31");
   assert.equal(doneDateForMonth("2031-02", "2030-11-15"), "2031-02-01");
 });
+
+/* ---------- lançamento novo e escopo de parcela (src/core/entry.js) ---------- */
+import { buildNewEntry, hasNextParcels } from "../src/core/entry.js";
+
+test("compra parcelada nova leva installmentGroup igual ao próprio id", () => {
+  const e = buildNewEntry("expense", { description: "TV", value: 200, installmentTotal: 10, installmentNumber: 1 }, "g-1", "2030-01-01T00:00:00Z");
+  assert.equal(e.id, "g-1");
+  assert.equal(e.installmentGroup, "g-1");
+  assert.equal(e.createdAt, "2030-01-01T00:00:00Z");
+  assert.equal(buildNewEntry("expense", { description: "Luz", value: 90 }, "g-2").installmentGroup, undefined, "sem parcelas, sem grupo");
+  assert.equal(buildNewEntry("income", { source: "X", value: 1, installmentTotal: 3 }, "g-3").installmentGroup, undefined, "só gasto");
+});
+
+test("escopo: só pergunta quando há parcelas seguintes", () => {
+  assert.equal(hasNextParcels({ installmentGroup: "g", installmentNumber: 4, installmentTotal: 10 }), true);
+  assert.equal(hasNextParcels({ installmentGroup: "g", installmentNumber: 10, installmentTotal: 10 }), false, "última parcela");
+  assert.equal(hasNextParcels({ installmentNumber: 1, installmentTotal: 10 }), false, "sem grupo (app antigo)");
+  assert.equal(hasNextParcels(null), false);
+});
+
+/* ---------- prioridade: filtro e "Próximos 7 dias" ---------- */
+import { applyGastosFilters as applyF, buildGastosGrouped as groupG } from "../src/core/gastos.js";
+import { buildUpcoming as upcoming } from "../src/core/home.js";
+
+test("só prioridades é uma lente: não muda o total e inclui as já pagas", () => {
+  const exp = [
+    { id: "a", description: "Luz", category: "Moradia", value: 100, priority: true },
+    { id: "b", description: "Água", category: "Moradia", value: 50 },
+    { id: "c", description: "IPVA", category: "Impostos", value: 300, priority: true, paidAt: "2030-01-02" },
+  ];
+  const r = applyF(groupG(exp), { onlyPriority: true });
+  const ids = r.grouped.flatMap((g) => g.items.map((e) => e.id)).sort();
+  assert.deepEqual(ids, ["a", "c"]);
+  assert.equal(r.visibleTotal, 450, "total do mês intacto");
+  assert.equal(r.otherFiltersActive, false, "não troca o rótulo do total");
+  const both = applyF(groupG(exp), { onlyPriority: true, hidePaid: true });
+  assert.deepEqual(both.grouped.flatMap((g) => g.items.map((e) => e.id)), ["a"]);
+});
+
+test("próximos 7 dias: prioridade entra sem vencimento ou fora da semana, e vem primeiro", () => {
+  const today = "2030-01-10";
+  const exp = [
+    { id: "venc", description: "Vencida", category: "Moradia", value: 1, dueDate: "2030-01-05" },
+    { id: "semana", description: "Na semana", category: "Moradia", value: 1, dueDate: "2030-01-12" },
+    { id: "pSemData", description: "Prioridade sem data", category: "Moradia", value: 1, priority: true },
+    { id: "pLonge", description: "Prioridade longe", category: "Moradia", value: 1, priority: true, dueDate: "2030-02-20" },
+    { id: "longe", description: "Longe", category: "Moradia", value: 1, dueDate: "2030-02-20" },
+    { id: "pPaga", description: "Prioridade paga", category: "Moradia", value: 1, priority: true, paidAt: "2030-01-01" },
+  ];
+  const list = upcoming(exp, [], today, 10);
+  assert.deepEqual(list.map((x) => x.id), ["pSemData", "pLonge", "venc", "semana"]);
+  assert.equal(list[0].date, "", "sem vencimento: data vazia (a tela mostra —)");
+  assert.equal(list[0].priority, true);
+  assert.equal(list.find((x) => x.id === "venc").overdue, true);
+});

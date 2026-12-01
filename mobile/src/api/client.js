@@ -11,13 +11,16 @@ export const setUnauthorizedHandler = (fn) => {
 };
 
 export async function request(path, { method = "GET", body, auth = true } = {}) {
+  /* FormData (audio da assistente) vai como esta e SEM Content-Type: o fetch do
+     React Native precisa gerar o boundary do multipart sozinho. */
+  const isForm = typeof FormData !== "undefined" && body instanceof FormData;
   const res = await fetch(API_URL + path, {
     method,
     headers: {
-      ...(body ? { "Content-Type": "application/json" } : null),
+      ...(body && !isForm ? { "Content-Type": "application/json" } : null),
       ...(auth && token ? { Authorization: `Bearer ${token}` } : null),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: isForm ? body : body ? JSON.stringify(body) : undefined,
   });
 
   /* getSessionEmail devolve null para token expirado, conta excluida ou conta
@@ -30,7 +33,13 @@ export async function request(path, { method = "GET", body, auth = true } = {}) 
   }
 
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    /* status junto da mensagem: quem chama distingue um 409 (nome repetido) de
+       uma falha de verdade sem depender do texto. */
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 

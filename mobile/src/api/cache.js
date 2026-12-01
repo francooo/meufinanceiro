@@ -48,4 +48,16 @@ export function clearCache() {
   }
 }
 
+/* Descarta uma chave: o servidor mudou aquele mes por conta propria (parcela
+   criada, "esta e as proximas"), entao a copia guardada ficou velha e nao pode
+   aparecer por um instante na proxima troca de mes. */
+export function dropCache(key) {
+  try {
+    const f = fileFor(key);
+    if (f.exists) f.delete();
+  } catch {
+    /* melhor esforco, como o resto do cache */
+  }
+}
+
 export const monthKeyFor = (month) => `month-${month}`;

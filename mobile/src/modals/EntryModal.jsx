@@ -14,6 +14,7 @@ import { amountToInput, monthLabel } from "../core/format";
 import { AmountField, CategoryChips, DateField, Field, MoreOptions, NumberField, OptionCards, SegmentedField, SelectOrCreate, TextField } from "../ui/fields";
 import { iconFor } from "../ui/icons";
 import { isRepeatValid, parseInstallments, repeatFields, repeatModeOf } from "../core/repeat";
+import { ToggleChip } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 
 /* Rotulos do kit; os valores sao os de core/repeat (REPEAT_MODES). */
@@ -96,6 +97,9 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
   const [repeatMode, setRepeatMode] = useState(() => repeatModeOf(item));
   const [installments, setInstallments] = useState(item?.installmentTotal ? String(item.installmentTotal) : "");
   const [purchaseTotal, setPurchaseTotal] = useState(item?.purchaseTotal ? amountToInput(item.purchaseTotal) : "");
+  /* Prioridade vale so no mes: nao entra em "esta e as proximas" (fica fora
+     de SCOPED_FIELDS em core/installments.js). */
+  const [priority, setPriority] = useState(!!item?.priority);
   const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState("");
 
@@ -164,7 +168,7 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
           category: resolvedCategory,
           dueDate: iso,
           ...repeatFields(repeatMode, parcelas, item, totalFilled ? typedTotal : null),
-          ...(isExpense ? { paidWithVoucher: voucher, paidWithCltPj: cltPj, paymentMethod: resolvedMethod } : {}),
+          ...(isExpense ? { paidWithVoucher: voucher, paidWithCltPj: cltPj, paymentMethod: resolvedMethod, priority } : {}),
         };
 
     onSave(data, item?.id);
@@ -271,6 +275,11 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
             />
           </Field>
           {dateField}
+          <Field label="Prioridade" hint="Fica no topo da categoria e da visão geral até ser pago. Vale só neste mês.">
+            <View className="flex-row">
+              <ToggleChip label="Prioridade para pagar" value={priority} onChange={setPriority} />
+            </View>
+          </Field>
           {noteField}
           {repeatField}
         </>

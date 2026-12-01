@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { Text, View } from "react-native";
-import { MoreHorizontal, Repeat } from "lucide-react-native";
+import { Flag, MoreHorizontal, Repeat } from "lucide-react-native";
 import { fmt, formatDayMonth } from "../core/format";
 import { Touchable } from "./Touchable";
 import { IconBubble, IconButton, StatusPill } from "./kit";
@@ -49,6 +49,14 @@ export const Row = memo(function Row({
           </Text>
           {item.recurrent ? <Repeat size={12} color={colors.muted} /> : null}
         </View>
+        {/* Selo "Prioridade": coral enquanto falta pagar, neutro depois de pago
+            (web: ExpenseRow em src/web/screens/Gastos.jsx). */}
+        {item.priority ? (
+          <View className={"flex-row items-center gap-1 self-start rounded-full px-2 py-0.5 mt-1 " + (paid ? "bg-surface-2" : "bg-tint-coral")}>
+            <Flag size={11} color={paid ? colors.muted : colors.coral} strokeWidth={2} />
+            <Text className={"font-brand-medium text-[11px] " + (paid ? "text-muted" : "text-coral")}>Prioridade</Text>
+          </View>
+        ) : null}
         {lines.filter(Boolean).map((l, i) => (
           <Text key={i} className="font-brand text-[12px] text-muted mt-0.5" numberOfLines={1} style={NUM}>
             {l}
