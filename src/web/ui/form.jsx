@@ -410,6 +410,32 @@ export function MoreOptions({ children, label = "Mais opções", defaultOpen = f
   );
 }
 
+/* Parcela de uma compra: a mudança vale só para ela ou para ela e as próximas. */
+export function InstallmentScopeDialog({ title, message, danger, onCancel, onOnlyThis, onThisAndNext }) {
+  return (
+    <Modal
+      title={title}
+      onClose={onCancel}
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onCancel}>
+            Cancelar
+          </Button>
+          <Button variant="secondary" onClick={onOnlyThis}>
+            Só esta parcela
+          </Button>
+          <Button variant={danger ? "danger" : "primary"} onClick={onThisAndNext}>
+            Esta e as próximas
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[15px] text-muted">{message}</p>
+    </Modal>
+  );
+}
+
 export function ConfirmDialog({ title, message, confirmLabel = "Excluir", onCancel, onConfirm }) {
   return (
     <Modal
