@@ -9,6 +9,7 @@ import {
   consumePairingCode, ensureUser, deleteUserData, hitRateLimit, normalizeEmail, NotFoundError,
   MAX_ITEMS, MAX_ID_LENGTH, createExpenseItem, createIncomeItem, createWishItem, createShoppingItem,
   syncMonth, getInstallments, updateInstallmentsFrom, deleteInstallmentsFrom,
+  getPaymentMethodRegistry, createPaymentMethod, updatePaymentMethod, ConflictError, PAYMENT_KINDS,
 } from "./db.js";
 import {
   verifyGoogleCredential, signSession, setSessionCookie, clearSessionCookie, getSessionEmail, requireAuth,
@@ -260,11 +261,46 @@ app.put("/api/data", requireAuth, async (req, res) => {
 
 app.get("/api/payment-methods", requireAuth, async (req, res) => {
   try {
-    const methods = await getPaymentMethods(req.userEmail);
-    res.json({ methods });
+    // methods: os nomes (o que o app antigo le); registry: o cadastro, para a tela de Configurações
+    const [methods, registry] = await Promise.all([getPaymentMethods(req.userEmail), getPaymentMethodRegistry(req.userEmail)]);
+    res.json({ methods, registry });
   } catch (err) {
     console.error("GET /api/payment-methods failed:", err);
     res.status(500).json({ error: "Falha ao carregar as formas de pagamento." });
+  }
+});
+
+const paymentName = (v) => typeof v === "string" && v.trim().length > 0 && v.trim().length <= 60;
+
+app.post("/api/payment-methods", requireAuth, async (req, res) => {
+  const { id, name, kind, lastDigits } = req.body || {};
+  if (!paymentName(name) || (id != null && (typeof id !== "string" || id.length > MAX_ID_LENGTH))) {
+    return res.status(400).json({ error: "Dê um nome à forma de pagamento (até 60 caracteres)." });
+  }
+  if (kind != null && !PAYMENT_KINDS.includes(kind)) return res.status(400).json({ error: "Tipo inválido." });
+  try {
+    const newId = await createPaymentMethod(req.userEmail, { id, name, kind, lastDigits });
+    res.status(201).json({ ok: true, id: newId });
+  } catch (err) {
+    if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
+    console.error("POST /api/payment-methods failed:", err);
+    res.status(500).json({ error: "Falha ao criar a forma de pagamento." });
+  }
+});
+
+app.put("/api/payment-methods/:id", requireAuth, async (req, res) => {
+  const { name, kind, lastDigits, archived } = req.body || {};
+  if (name !== undefined && !paymentName(name)) return res.status(400).json({ error: "Nome inválido (até 60 caracteres)." });
+  if (kind !== undefined && !PAYMENT_KINDS.includes(kind)) return res.status(400).json({ error: "Tipo inválido." });
+  if (archived !== undefined && typeof archived !== "boolean") return res.status(400).json({ error: "Pedido inválido." });
+  try {
+    await updatePaymentMethod(req.userEmail, req.params.id, { name, kind, lastDigits, archived });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
+    if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
+    console.error("PUT /api/payment-methods failed:", err);
+    res.status(500).json({ error: "Falha ao atualizar a forma de pagamento." });
   }
 });
 

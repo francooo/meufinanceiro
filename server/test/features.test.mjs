@@ -97,3 +97,68 @@ test("prioridade: POST /api/expenses aceita o campo", async () => {
   assert.equal(r.status, 201);
   assert.equal((await db.getData(A, DEC)).expenses[0].priority, true);
 });
+
+/* ---------- formas de pagamento ---------- */
+
+test("formas: migração semeia o que cada conta já usava; conta nova começa vazia", async () => {
+  await db.replaceMonthData(A, DEC, [bill({ paymentMethod: "Cartão Sams" }), bill({ id: "x", paymentMethod: "Pix" }), bill({ id: "y", paymentMethod: "Cartão Inter" })], []);
+  await db.pool.query("DELETE FROM payment_methods");
+  await db.pool.query("DELETE FROM app_migrations WHERE id = 'payment_methods_v1'");
+  await db.migrate();
+  const names = (await db.getPaymentMethodRegistry(A)).map((r) => r.name);
+  // usou um dos cartões da antiga lista fixa: recebe os quatro; Pix continua fixo no app
+  assert.deepEqual(names.sort(), ["Cartão Inter", "Cartão Nubank Andrews", "Cartão Nubank Fran", "Cartão Renner", "Cartão Sams"].sort());
+  assert.deepEqual(await db.getPaymentMethodRegistry(B), []);
+  const sams = (await db.getPaymentMethodRegistry(A)).find((r) => r.name === "Cartão Sams");
+  assert.equal(sams.kind, "card");
+});
+
+test("formas: criar, nome repetido é recusado, arquivar some do seletor e reativar volta", async () => {
+  let r = await call("/api/payment-methods", { method: "POST", body: { name: "Cartão Inter", kind: "card", lastDigits: "4821" } });
+  assert.equal(r.status, 201);
+  const { id } = await r.json();
+  r = await call("/api/payment-methods", { method: "POST", body: { name: "cartão inter" } });
+  assert.equal(r.status, 409);
+
+  let list = await (await call("/api/payment-methods")).json();
+  assert.ok(list.methods.includes("Cartão Inter"));
+  assert.equal(list.registry[0].lastDigits, "4821");
+
+  r = await call(`/api/payment-methods/${id}`, { method: "PUT", body: { archived: true } });
+  assert.equal(r.status, 200);
+  list = await (await call("/api/payment-methods")).json();
+  assert.ok(!list.methods.includes("Cartão Inter"));
+  assert.equal(list.registry[0].archived, true);
+
+  // criar de novo com o mesmo nome reativa a arquivada
+  r = await call("/api/payment-methods", { method: "POST", body: { name: "Cartão Inter" } });
+  assert.equal((await r.json()).id, id);
+  list = await (await call("/api/payment-methods")).json();
+  assert.ok(list.methods.includes("Cartão Inter"));
+});
+
+test("formas: renomear leva o nome para gastos, saldos e fechamentos, só da própria conta", async () => {
+  await db.replaceMonthData(A, DEC, [bill({ paymentMethod: "Cartão Velho" })], []);
+  await db.replaceMonthData(B, DEC, [bill({ paymentMethod: "Cartão Velho" })], []);
+  await db.replaceCards(A, [{ id: "c1", paymentMethod: "Cartão Velho", balance: 100, referenceDate: "2030-12-01" }]);
+  await db.replaceCardClosings(A, DEC, [{ id: "f1", cardName: "Cartão Velho", value: 50 }]);
+  const id = await db.createPaymentMethod(A, { name: "Cartão Velho" });
+
+  const r = await call(`/api/payment-methods/${id}`, { method: "PUT", body: { name: "Cartão Novo" } });
+  assert.equal(r.status, 200);
+  assert.equal((await db.getData(A, DEC)).expenses[0].paymentMethod, "Cartão Novo");
+  assert.equal((await db.getCards(A))[0].paymentMethod, "Cartão Novo");
+  assert.equal((await db.getCardClosings(A, DEC))[0].cardName, "Cartão Novo");
+  assert.equal((await db.getData(B, DEC)).expenses[0].paymentMethod, "Cartão Velho");
+
+  // outra conta não mexe no cadastro de A
+  const rb = await call(`/api/payment-methods/${id}`, { method: "PUT", email: B, body: { name: "x" } });
+  assert.equal(rb.status, 404);
+});
+
+test("formas: lista para os seletores junta o cadastro e nomes usados fora dele", async () => {
+  await db.createPaymentMethod(A, { name: "Cartão B" });
+  await db.createPaymentMethod(A, { name: "Cartão A" });
+  await db.replaceMonthData(A, DEC, [bill({ paymentMethod: "Boleto avulso" })], []);
+  assert.deepEqual(await db.getPaymentMethods(A), ["Cartão B", "Cartão A", "Boleto avulso"]);
+});

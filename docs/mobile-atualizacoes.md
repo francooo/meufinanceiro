@@ -157,4 +157,49 @@ A aba Desejos passa a seguir o **mês aberto**:
 
 ---
 
+## Bloco 4: cadastro de formas de pagamento
+
+### O que mudou no servidor (pronto)
+
+**Tabela nova `payment_methods`**, por conta: `id`, `name`, `kind` (`card` | `pix` | `debit` | `cash` | `other`), `lastDigits` e `archived`.
+- **Migração única:** cada conta recebeu no cadastro as formas que já usava (gastos, saldos de cartão e fechamentos).
+- **Conta que usava algum dos 4 cartões da antiga lista fixa:** recebeu os quatro.
+- **Conta nova:** começa sem nada cadastrado. "Pix" continua fixo no app.
+
+**`GET /api/payment-methods`** devolve `{ methods, registry }`:
+- `methods` (lista de nomes, igual a antes, o que o app 1.3.0 lê) traz o cadastro ativo mais os nomes usados em gastos que não estão no cadastro. Os arquivados ficam de fora.
+- `registry` traz o cadastro completo, com os arquivados.
+
+**Rotas novas:**
+
+| Rota | Corpo | Faz |
+|---|---|---|
+| `POST /api/payment-methods` | `{ name, kind?, lastDigits?, id? }` | cria e devolve `201 { id }`. Mesmo nome (sem diferenciar maiúsculas) já ativo dá **409**; arquivado volta a valer. |
+| `PUT /api/payment-methods/:id` | `{ name?, kind?, lastDigits?, archived? }` | renomeia, troca o tipo ou o final, arquiva ou reativa. **Renomear troca o nome em todos os gastos, saldos de cartão e fechamentos da conta.** Nome repetido dá 409. |
+
+### O que fazer no celular
+
+1. **Lista fixa: já feita.** `PAYMENT_METHODS` em `mobile/src/core/catalog.js` virou só `["Pix"]`.
+   - Os cartões passam a vir de `methods` do servidor, que o `HomeScreen` já carrega em `extraPaymentMethods` via `store.loadPaymentMethods`.
+   - **Sem os passos abaixo, o app já mostra os cartões certos de cada conta.**
+
+2. **Store** (`mobile/src/api/store.js`):
+   - `loadPaymentRegistry()`: `GET`, lê `registry`;
+   - `createPaymentMethod(body)`: `POST`;
+   - `updatePaymentMethod(id, changes)`: `PUT`;
+   - erros 409 mostram a mensagem do servidor.
+
+3. **Configurações** (`SettingsTab.jsx`): bloco "Formas de pagamento" antes de "Celular". Referência web: `src/web/screens/PaymentMethodsPanel.jsx`.
+   - **Lista das ativas:** ícone, nome, tipo ("Cartão de crédito", "Pix", "Débito / boleto", "Dinheiro", "Outra") e "· final 4821". Ações: Editar e Arquivar.
+   - **Editar** (sheet): nome, tipo e final (só para cartão). Se o nome mudou, avisar: "O nome novo passa para todos os gastos, saldos e fechamentos que usam ‘X’."
+   - **Adicionar:** nome e tipo (padrão Cartão de crédito).
+   - **"Arquivadas (n)":** recolhida, com Reativar.
+   - **Depois de renomear:** recarregar o mês aberto (`loadMonth`), cartões, fechamentos e as listas de formas. O nome mudou no servidor; não deixar o estado velho ir para o autosave.
+
+4. **Formulário do gasto** (`EntryModal` → `SelectOrCreate` em `mobile/src/ui/fields.jsx`): quando a pessoa digita uma forma nova, salvar o gasto e chamar `createPaymentMethod({ name })`, depois recarregar as listas (web: `saveEntry` em `meu-caixa.jsx`). Ignorar o 409.
+
+5. **Ícones:** na web, o ícone sai da marca no nome (`paymentMethodMeta` em `src/web/lib/catalog.jsx`: "pix", "nubank", "sams", "renner"), e não mais de nomes pessoais. Se o celular ganhar ícones de marca, usar a mesma regra.
+
+---
+
 <!-- Os próximos blocos (Prioridade, Desejos por mês, Cadastro de formas de pagamento) são acrescentados aqui conforme forem feitos no site. -->
