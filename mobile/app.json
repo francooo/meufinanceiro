@@ -52,6 +52,14 @@
           "resizeMode": "contain",
           "backgroundColor": "#050f24"
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Usar o microfone para você falar com a assistente financeira.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": false
+        }
       ]
     ]
   }

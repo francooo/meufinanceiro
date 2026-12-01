@@ -255,3 +255,34 @@ test("forma de pagamento: ícone pela marca no nome, não por nome pessoal", () 
   assert.equal(paymentMethodMeta(null).icon, "CreditCard");
   assert.deepEqual(Object.keys(PAYMENT_KIND_LABELS).sort(), ["card", "cash", "debit", "other", "pix"]);
 });
+
+/* ---------- assistente: proposta → objeto do formulário ---------- */
+import { isActionable, toEntry } from "../src/core/proposal.js";
+
+test("assistente: gasto proposto vira o mesmo objeto do formulário", () => {
+  const e = toEntry({ action: "create_expense", data: { description: " Mercado ", value: 80, category: "Casa / Utilidades", paidWithCltPj: true, repeat: "installments", installmentTotal: 3, month: "2030-02" } });
+  assert.equal(e.kind, "expense");
+  assert.equal(e.month, "2030-02");
+  assert.equal(e.data.description, "Mercado");
+  assert.equal(e.data.paidWithCltPj, true);
+  assert.equal(e.data.installmentTotal, 3);
+  assert.equal(e.data.installmentNumber, 1);
+  assert.equal(e.data.recurrent, false);
+  assert.equal(e.data.priority, false);
+});
+
+test("assistente: ganho, desejo e listas", () => {
+  assert.equal(toEntry({ action: "create_income", data: { source: "Freela", value: 300, cltPjIncome: true } }).data.cltPjIncome, true);
+  const w = toEntry({ action: "create_list_item", data: { list: "wishlist", title: "Bike", value: 900 } });
+  assert.deepEqual([w.kind, w.data.targetDate], ["wish", null]);
+  assert.equal(toEntry({ action: "create_list_item", data: { list: "farmacia", title: "Dipirona" } }).kind, "farmacia");
+  assert.equal(toEntry({ action: "create_list_item", data: { list: "mercado", title: "Leite" } }).data.quantity, null);
+  assert.throws(() => toEntry({ action: "apagar_tudo", data: {} }));
+});
+
+test("assistente: só vira cartão sem pendências e com ação conhecida", () => {
+  assert.equal(isActionable({ action: "create_expense", missing: [] }), true);
+  assert.equal(isActionable({ action: "create_expense", missing: ["valor"] }), false);
+  assert.equal(isActionable({ action: "outra", missing: [] }), false);
+  assert.equal(isActionable(null), false);
+});
