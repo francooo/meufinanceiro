@@ -114,7 +114,9 @@ export default function GastosTab({
           title={e.description}
           icon={iconFor(meta.icon)}
           color={meta.color}
-          lines={[[e.category, originOf(e)].filter(Boolean).join(" · "), dueLine(e)]}
+          /* A observacao volta para a linha, como na 1.2.0 (Row.jsx:83-87 em
+             11cfa50); o redesenho tinha deixado so dentro do formulario. */
+          lines={[[e.category, originOf(e)].filter(Boolean).join(" · "), dueLine(e), e.note]}
           showStatus
           highlight={highlightId === e.id}
           selected={isSelected ? isSelected(e.id) : false}
