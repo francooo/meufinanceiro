@@ -47,13 +47,15 @@ export function expandParcels(purchase) {
   return out;
 }
 
-/* Resumo de uma compra para a lista: "4 de 10", falta pagar, termina em. */
-export function summarizePurchase(purchase, today = monthKeyOf()) {
+/* Resumo de uma compra para a lista: "4 de 10", falta pagar, termina em.
+   `month` é o mês ABERTO na tela: o que falta conta só as parcelas dele em
+   diante — parcela de mês anterior, paga ou não, já ficou para trás. */
+export function summarizePurchase(purchase, month = monthKeyOf()) {
   const all = expandParcels(purchase);
   const total = purchase.total || all.length;
   const paidCount = all.filter((p) => p.paid).length;
-  const open = all.filter((p) => !p.paid);
-  const current = all.find((p) => p.month === today) || null;
+  const open = all.filter((p) => !p.paid && p.month >= month);
+  const current = all.find((p) => p.month === month) || null;
   const nextOpen = open[0] || null;
   const value = all.length ? all[all.length - 1].value : 0;
   return {
@@ -87,17 +89,19 @@ export function projectInstallments(purchases, fromMonth = monthKeyOf(), count =
   return months.map((month) => ({ month, total: totals.get(month) }));
 }
 
-/* Lista da visão Parcelados: em andamento (as que terminam antes primeiro) e quitadas. */
-export function buildInstallmentsView(purchases, { today = monthKeyOf(), paymentMethod = "" } = {}) {
+/* Lista da visão Parcelados a partir do mês ABERTO: só entram as compras com
+   parcela desse mês em diante (a que terminou antes não aparece). Em andamento
+   (as que terminam antes primeiro) e quitadas (tudo pago do mês em diante). */
+export function buildInstallmentsView(purchases, { month = monthKeyOf(), paymentMethod = "" } = {}) {
   const filtered = paymentMethod ? purchases.filter((p) => (p.paymentMethod || "") === paymentMethod) : purchases;
-  const summaries = filtered.map((p) => summarizePurchase(p, today));
+  const summaries = filtered.map((p) => summarizePurchase(p, month)).filter((s) => s.endMonth && s.endMonth >= month);
   const active = summaries.filter((s) => !s.done).sort((a, b) => (a.endMonth < b.endMonth ? -1 : a.endMonth > b.endMonth ? 1 : 0));
   const done = summaries.filter((s) => s.done).sort((a, b) => (a.endMonth < b.endMonth ? 1 : -1));
   return {
     active,
     done,
     committed: active.reduce((s, p) => s + p.remainingAmount, 0),
-    projection: projectInstallments(filtered, today),
+    projection: projectInstallments(filtered, month),
     paymentMethods: [...new Set(purchases.map((p) => p.paymentMethod).filter(Boolean))].sort(),
   };
 }

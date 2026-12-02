@@ -40,6 +40,7 @@ import ScopeModal from "../modals/ScopeModal";
 import AssistantSheet from "../modals/AssistantSheet";
 import { AssistantFab, ASSISTANT_FAB_SPACE } from "../ui/AssistantFab";
 import { useAssistantChat } from "../hooks/useAssistantChat";
+import { useAutoUpdate } from "../hooks/useAutoUpdate";
 
 export default function HomeScreen({ email, onSignOut }) {
   const [months, setMonths] = useState([]);
@@ -484,6 +485,7 @@ export default function HomeScreen({ email, onSignOut }) {
       flushWishlist(),
       flushShopping(),
     ]);
+  useAutoUpdate(flushAll);
   const guard = (fn) => (...args) => {
     if (!editable) {
       Alert.alert(
@@ -958,7 +960,7 @@ export default function HomeScreen({ email, onSignOut }) {
     />
   ) : tab === "parcelados" ? (
     /* Ramo proprio ANTES do ChecklistTab, que e o ramo padrao do ternario. */
-    <ParceladosTab purchases={installments} error={installmentsError} onRetry={loadInstallmentsView} onOpenMonth={openPurchaseMonth} />
+    <ParceladosTab purchases={installments} month={month} error={installmentsError} onRetry={loadInstallmentsView} onOpenMonth={openPurchaseMonth} />
   ) : tab === "serasa" ? (
     <SerasaTab
       {...selProps("serasa")}

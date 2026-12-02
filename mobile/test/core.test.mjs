@@ -130,13 +130,41 @@ test("parcelas: projeção soma só o que está em aberto, por mês", () => {
 });
 
 test("parcelas: visão separa quitadas e filtra por forma", () => {
-  const paid = { ...tv, group: "x", total: 1, paymentMethod: "Pix", parcels: [{ id: "c", month: "2030-11", number: 1, value: 50, paidAt: "2030-11-01" }] };
-  const v = buildInstallmentsView([tv, paid], { today: "2031-01" });
+  const paidJan = { ...tv, group: "x", total: 1, paymentMethod: "Pix", parcels: [{ id: "c", month: "2031-01", number: 1, value: 50, paidAt: "2031-01-01" }] };
+  const v = buildInstallmentsView([tv, paidJan], { month: "2031-01" });
   assert.equal(v.active.length, 1);
   assert.equal(v.done.length, 1);
   assert.equal(v.committed, 900);
   assert.deepEqual(v.paymentMethods, ["Cartão X", "Pix"]);
-  assert.equal(buildInstallmentsView([tv, paid], { today: "2031-01", paymentMethod: "Pix" }).active.length, 0);
+  assert.equal(buildInstallmentsView([tv, paidJan], { month: "2031-01", paymentMethod: "Pix" }).active.length, 0);
+});
+
+test("parcelas: o mês aberto manda — só aparecem parcelas dele em diante", () => {
+  /* Aberto dezembro: a compra que terminou em setembro não aparece, nem como
+     quitada, mesmo com parcela antiga sem marcar como paga. */
+  const sept = { group: "s", description: "Fone", total: 3, parcels: [
+    { id: "s1", month: "2026-07", number: 1, value: 100, paidAt: "2026-07-05" },
+    { id: "s2", month: "2026-08", number: 2, value: 100, paidAt: null },
+    { id: "s3", month: "2026-09", number: 3, value: 100, paidAt: null },
+  ] };
+  /* Atravessa dezembro: a parcela de outubro esquecida sem pagar não entra no que falta. */
+  const long = { group: "l", description: "Sofá", total: 6, parcels: [
+    { id: "l1", month: "2026-10", number: 1, value: 200, paidAt: null },
+    { id: "l2", month: "2026-11", number: 2, value: 200, paidAt: "2026-11-10" },
+    { id: "l3", month: "2026-12", number: 3, value: 200, paidAt: null },
+  ] };
+  const dec = buildInstallmentsView([sept, long], { month: "2026-12" });
+  assert.deepEqual(dec.active.map((p) => p.group), ["l"]);
+  assert.equal(dec.done.length, 0);
+  assert.equal(dec.active[0].currentNumber, 3);
+  assert.equal(dec.active[0].remainingCount, 4);
+  assert.equal(dec.committed, 800);
+  assert.equal(dec.active[0].nextOpen.month, "2026-12");
+  assert.equal(dec.projection[0].month, "2026-12");
+  /* Aberto setembro: as duas aparecem, cada uma do seu jeito. */
+  const set = buildInstallmentsView([sept, long], { month: "2026-09" });
+  assert.deepEqual(set.active.map((p) => p.group).sort(), ["l", "s"]);
+  assert.equal(set.active.find((p) => p.group === "s").remainingCount, 1);
 });
 
 test("parcelas: só pergunta o escopo quando há próximas e algo do escopo mudou", () => {

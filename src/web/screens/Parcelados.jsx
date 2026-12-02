@@ -57,16 +57,17 @@ function PurchaseRow({ p, onOpen }) {
   );
 }
 
-export default function Parcelados({ purchases, onOpenMonth }) {
+export default function Parcelados({ purchases, month, onOpenMonth }) {
   const [method, setMethod] = useState("");
   const [showDone, setShowDone] = useState(false);
-  const today = monthKeyOf();
-  const view = useMemo(() => buildInstallmentsView(purchases || [], { today, paymentMethod: method }), [purchases, today, method]);
+  /* O mês aberto manda: dezembro mostra as parcelas de dezembro em diante. */
+  const today = month || monthKeyOf();
+  const view = useMemo(() => buildInstallmentsView(purchases || [], { month: today, paymentMethod: method }), [purchases, today, method]);
   const peak = Math.max(0, ...view.projection.map((m) => m.total));
 
   return (
     <div>
-      <PageHeader title="Parcelados" subtitle="Suas compras parceladas, mês a mês" />
+      <PageHeader title="Parcelados" subtitle={`Parcelas de ${monthLabel(today).toLowerCase()} em diante`} />
 
       {purchases == null ? (
         <Panel>
