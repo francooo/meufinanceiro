@@ -1268,6 +1268,7 @@ export default function App() {
             {tab === "parcelados" && (
               <Parcelados
                 purchases={installments}
+                month={month}
                 onOpenMonth={async (m) => {
                   if (m && months.includes(m)) await handleMonthChange(m);
                   setTab("gastos");

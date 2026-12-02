@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { CalendarClock, ChevronDown, ChevronRight, CreditCard, Layers } from "lucide-react-native";
 import { Touchable } from "../ui/Touchable";
-import { fmt, SHORT_MONTHS } from "../core/format";
+import { fmt, monthLabel, SHORT_MONTHS } from "../core/format";
 import { buildInstallmentsView, monthKeyOf } from "../core/installments";
 import { BigAmount, Chip, EmptyState, FilterChip, IconBubble, Meter, OptionSheet, PageHeader, Panel, Skeleton } from "../ui/kit";
 import { STROKE } from "../ui/icons";
@@ -68,19 +68,20 @@ function PurchaseRow({ p, onOpen, first }) {
   );
 }
 
-export default function ParceladosTab({ purchases, error, onRetry, onOpenMonth }) {
+export default function ParceladosTab({ purchases, month, error, onRetry, onOpenMonth }) {
   const { colors } = useTheme();
   const [method, setMethod] = useState("");
   const [picker, setPicker] = useState(false);
   const [showDone, setShowDone] = useState(false);
-  const today = monthKeyOf();
-  const view = useMemo(() => buildInstallmentsView(purchases || [], { today, paymentMethod: method }), [purchases, today, method]);
+  /* O mês aberto manda: dezembro mostra as parcelas de dezembro em diante. */
+  const today = month || monthKeyOf();
+  const view = useMemo(() => buildInstallmentsView(purchases || [], { month: today, paymentMethod: method }), [purchases, today, method]);
   const peak = Math.max(0, ...view.projection.map((m) => m.total));
   const methodOptions = [{ value: "", label: "Todas as formas" }, ...view.paymentMethods.map((p) => ({ value: p, label: p }))];
 
   return (
     <View className="gap-3.5">
-      <PageHeader title="Parcelados" subtitle="Suas compras parceladas, mês a mês" />
+      <PageHeader title="Parcelados" subtitle={`Parcelas de ${monthLabel(today).toLowerCase()} em diante`} />
 
       {error ? (
         <Panel className="gap-3">
