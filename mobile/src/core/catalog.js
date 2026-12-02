@@ -35,6 +35,13 @@ export const allPaymentMethods = (extra = []) => [
   ...extra.filter((p) => !PAYMENT_METHODS.includes(p)),
 ];
 
+/* "PAGO - Cartão X" marca uma fatura ja paga: serve so para o fechamento do
+   cartao, nao para lancar gasto novo. Fica fora da selecao do gasto, a nao ser
+   que seja a forma do proprio gasto em edicao (senao ela sumiria do campo). */
+export const isPaidMarker = (name) => /^\s*pago\b/i.test(name || "");
+export const expensePaymentMethods = (extra = [], current = "") =>
+  allPaymentMethods(extra).filter((p) => !isPaidMarker(p) || p === current);
+
 /* Icone pela MARCA que aparece no nome ("Cartão Nubank da Ana" usa o do Nubank),
    nao mais por nomes pessoais. Mesma regra de paymentMethodMeta na web
    (src/web/lib/catalog.jsx). `icon` e id: "pix" | "nubank" | "samsclub" sao
