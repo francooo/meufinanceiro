@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { File } from "expo-file-system";
 import { writeCache } from "./cache";
 
 /* Toda leitura que volta do servidor com sucesso vira o novo cache da chave.
@@ -112,10 +113,15 @@ export const store = {
      caminho do formulario, depois do toque em Confirmar. */
   assistantChat: ({ messages, month, today }) =>
     request("/api/assistant/chat", { method: "POST", body: { messages, month, today } }),
-  /* `uri` e o .m4a do expo-audio. Devolve { text }. */
+  /* `uri` e o .m4a do expo-audio. Devolve { text }.
+     O fetch global do SDK 57 e o expo/fetch, que NAO aceita a parte
+     { uri, name, type } do React Native ("Unsupported FormDataPart
+     implementation"): ele le o arquivo por `bytes()`. O File do
+     expo-file-system tem bytes(), name (com a extensao .m4a, que o Whisper usa
+     para saber o formato) e type. */
   assistantTranscribe: (uri) => {
     const form = new FormData();
-    form.append("audio", { uri, name: "audio.m4a", type: "audio/m4a" });
+    form.append("audio", new File(uri));
     return request("/api/assistant/transcribe", { method: "POST", body: form });
   },
 };
