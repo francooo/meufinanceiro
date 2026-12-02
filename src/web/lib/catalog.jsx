@@ -67,6 +67,13 @@ export const allPaymentMethods = (extra = []) => [
   ...extra.filter((p) => !PAYMENT_METHODS.includes(p)),
 ];
 
+/* "PAGO - Cartão X" marca uma fatura ja paga: serve so para o fechamento do
+   cartao, nao para lancar gasto novo. Fica fora da selecao do gasto, a nao ser
+   que seja a forma do proprio gasto em edicao (senao ela sumiria do campo). */
+export const isPaidMarker = (name) => /^\s*pago\b/i.test(name || "");
+export const expensePaymentMethods = (extra = [], current = "") =>
+  allPaymentMethods(extra).filter((p) => !isPaidMarker(p) || p === current);
+
 export const SERASA_CATS = [
   { name: "Cartão de crédito", color: "#D6493B", icon: CreditCard },
   { name: "Empréstimo", color: "#7A5AF8", icon: HandCoins },

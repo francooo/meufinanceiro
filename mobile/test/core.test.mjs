@@ -331,3 +331,13 @@ test("lista de compras: comprado num mês não se repete no seguinte; não compr
   assert.deepEqual(dez.history.map((h) => h.month), ["2030-12", "2030-11"], "nada é apagado: fica no histórico");
   assert.equal(dez.totalPending, 6);
 });
+
+/* ---------- formas de pagamento no gasto ---------- */
+import { expensePaymentMethods } from "../src/core/catalog.js";
+
+test("formas: a seleção do gasto esconde as 'PAGO - ...' (só do fechamento do cartão)", () => {
+  const extra = ["Cartão Zaffari", "PAGO - Cartão Sams", "PAGO - Fatura Shoppe", "Pagamento boleto"];
+  assert.deepEqual(expensePaymentMethods(extra), ["Pix", "Cartão Zaffari", "Pagamento boleto"]);
+  /* Editando um gasto que já usa uma delas, ela continua no campo. */
+  assert.ok(expensePaymentMethods(extra, "PAGO - Cartão Sams").includes("PAGO - Cartão Sams"));
+});

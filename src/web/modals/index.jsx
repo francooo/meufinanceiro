@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Briefcase, CircleDot, CreditCard, Info, Landmark, Package, Repeat, ShoppingCart, BarChart3, UtensilsCrossed, X } from "lucide-react";
 import { Button, IconBubble, Switch } from "../ui/core.jsx";
 import { CategoryChips, DateInput, Field, Modal, ModalFooter, MoneyInput, MoreOptions, OptionCards, PaymentSelect, Segmented, TextArea, TextInput } from "../ui/form.jsx";
-import { allPaymentMethods, CATS, FALLBACK, paymentMethodMeta, SERASA_CATS } from "../lib/catalog.jsx";
+import { allPaymentMethods, CATS, expensePaymentMethods, FALLBACK, paymentMethodMeta, SERASA_CATS } from "../lib/catalog.jsx";
 import { amountToInput, fmt, formatDateBR, monthLabel, parseAmount, todayISO } from "../lib/format.js";
 
 const REPEAT_OPTIONS = [
@@ -57,7 +57,8 @@ export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extr
     () => [...CATS, ...extraCategories.filter((n) => !CATS.some((c) => c.name === n)).map((name) => ({ name, ...FALLBACK }))],
     [extraCategories]
   );
-  const paymentMethodList = useMemo(() => allPaymentMethods(extraPaymentMethods), [extraPaymentMethods]);
+  /* Sem as "PAGO - ...": servem so ao fechamento do cartao. */
+  const paymentMethodList = useMemo(() => expensePaymentMethods(extraPaymentMethods, item?.paymentMethod), [extraPaymentMethods, item]);
 
   const [value, setValue] = useState(item ? amountToInput(item.value) : "");
   const [desc, setDesc] = useState(item?.description || "");

@@ -9,7 +9,7 @@ import { Sheet } from "../ui/Sheet";
 import { Touchable } from "../ui/Touchable";
 import { parseAmount } from "../core/amount";
 import { brToIso, isDateInputValid, isoToBr } from "../core/dateinput";
-import { CATS, FALLBACK, SERASA_CATS, allCategories, allPaymentMethods } from "../core/catalog";
+import { CATS, FALLBACK, SERASA_CATS, allCategories, allPaymentMethods, expensePaymentMethods } from "../core/catalog";
 import { amountToInput, monthLabel } from "../core/format";
 import { AmountField, CategoryChips, DateField, Field, MoreOptions, NumberField, OptionCards, SegmentedField, SelectOrCreate, TextField } from "../ui/fields";
 import { iconFor } from "../ui/icons";
@@ -121,6 +121,8 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
   const knownCategories = useMemo(() => (cfg.cats ? categoryNames(cfg.cats, extraCategories) : []), [cfg.cats, extraCategories]);
   const categoryList = useMemo(() => (cfg.cats ? categoryObjects(cfg.cats, extraCategories) : []), [cfg.cats, extraCategories]);
   const knownMethods = useMemo(() => allPaymentMethods(extraPaymentMethods), [extraPaymentMethods]);
+  /* A lista de escolha esconde as "PAGO - ..." (so do fechamento do cartao). */
+  const methodOptions = useMemo(() => expensePaymentMethods(extraPaymentMethods, item?.paymentMethod), [extraPaymentMethods, item]);
 
   /* Normaliza como a categoria: "inter" digitado vira o "Inter" ja existente,
      senao surgiriam duas formas que nunca se juntam nos totais dos cartoes. */
@@ -263,7 +265,7 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
           <Field label="Forma de pagamento" optional>
             <SelectOrCreate
               value={paymentMethod}
-              options={knownMethods}
+              options={methodOptions}
               onChange={setPaymentMethod}
               custom={methodCustom}
               setCustom={setMethodCustom}
