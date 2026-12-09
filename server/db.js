@@ -236,6 +236,9 @@ export async function migrate() {
       `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS installment_group TEXT DEFAULT NULL`,
       /* "Prioridade": vale so no mes; createMonth e as parcelas nao a copiam. */
       `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS priority BOOLEAN NOT NULL DEFAULT false`,
+      /* Fechamento de cartao pago: a data (AAAA-MM-DD) ou nulo. Vale so no mes
+         do fechamento — fechamento nao passa para o mes seguinte. */
+      `ALTER TABLE card_closings ADD COLUMN IF NOT EXISTS paid_at TEXT DEFAULT NULL`,
     ];
     for (const sql of alters) await client.query(sql);
 
@@ -1207,23 +1210,33 @@ export function replaceCards(email, items) {
 
 export async function getCardClosings(email, month) {
   const { rows } = await pool.query(
-    `SELECT id, card_name AS "cardName", value, order_index AS "order", created_at AS "createdAt"
+    `SELECT id, card_name AS "cardName", value, order_index AS "order", created_at AS "createdAt", paid_at AS "paidAt"
      FROM card_closings WHERE user_email = $1 AND month = $2 ORDER BY order_index NULLS LAST, card_name`,
     [normalizeEmail(email), month]
   );
   return rows.map((r) => ({ ...r, value: Number(r.value) }));
 }
 
-export function replaceCardClosings(email, month, items) {
+/* O "pago" viaja no mesmo PUT da colecao. Um app ou site ainda sem o recurso
+   regrava a lista SEM a chave `paidAt` — e o DELETE + INSERT apagaria a marcacao.
+   Por isso: chave presente manda (null = desmarcado de proposito); chave ausente
+   mantem o que ja estava gravado para aquele id. */
+export async function replaceCardClosings(email, month, items) {
+  const { rows: before } = await pool.query(
+    "SELECT id, paid_at FROM card_closings WHERE user_email = $1 AND month = $2 AND paid_at IS NOT NULL",
+    [normalizeEmail(email), month]
+  );
+  const paidBefore = new Map(before.map((r) => [r.id, r.paid_at]));
   return replaceOwned(email, "DELETE FROM card_closings WHERE user_email = $1 AND month = $2", [month], async (client, u) => {
     await client.query("INSERT INTO months (user_email, month) VALUES ($1, $2) ON CONFLICT DO NOTHING", [u, month]);
     for (const it of items) {
       const name = cut(it.cardName, T.short).trim();
       if (!name) continue;
+      const paidAt = Object.prototype.hasOwnProperty.call(it, "paidAt") ? optionalDate(it.paidAt) : paidBefore.get(it.id) ?? null;
       await client.query(
-        `INSERT INTO card_closings (user_email, id, card_name, value, month, order_index, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [u, it.id, name, Number(it.value) || 0, month, it.order ?? null, it.createdAt || new Date().toISOString()]
+        `INSERT INTO card_closings (user_email, id, card_name, value, month, order_index, created_at, paid_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [u, it.id, name, Number(it.value) || 0, month, it.order ?? null, it.createdAt || new Date().toISOString(), paidAt]
       );
     }
   });

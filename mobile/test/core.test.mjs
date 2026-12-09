@@ -341,3 +341,16 @@ test("formas: a seleção do gasto esconde as 'PAGO - ...' (só do fechamento do
   /* Editando um gasto que já usa uma delas, ela continua no campo. */
   assert.ok(expensePaymentMethods(extra, "PAGO - Cartão Sams").includes("PAGO - Cartão Sams"));
 });
+
+/* ---------- fechamento de cartão pago ---------- */
+import { closingTotals } from "../src/core/group.js";
+
+test("fechamento: o topo mostra o que falta; o pago fica à parte", () => {
+  const items = [
+    { id: "a", cardName: "Nubank", value: 1100, paidAt: "2026-12-09" },
+    { id: "b", cardName: "Sams", value: 960, paidAt: null },
+  ];
+  assert.deepEqual(closingTotals(items), { total: 2060, paid: 1100, remaining: 960, paidCount: 1 });
+  assert.equal(closingTotals(items.map((i) => ({ ...i, paidAt: "2026-12-09" }))).remaining, 0);
+  assert.deepEqual(closingTotals([]), { total: 0, paid: 0, remaining: 0, paidCount: 0 });
+});

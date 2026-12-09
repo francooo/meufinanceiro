@@ -714,6 +714,13 @@ export default function HomeScreen({ email, onSignOut }) {
   const reorderExpenses = (orderedIds) =>
     setExpenses((prev) => applyOrder(prev, orderFromSequence(orderedIds)));
 
+  /* Fechamento pago: a data cai DENTRO do mes do fechamento (hoje no corrente,
+     ultimo dia num passado, dia 1 num futuro). O autosave dos fechamentos grava. */
+  const toggleClosingPaid = (id) => {
+    const paidAt = doneDateForMonth(month);
+    setCardClosings((prev) => prev.map((c) => (c.id === id ? { ...c, paidAt: c.paidAt ? null : paidAt } : c)));
+  };
+
   const reorderClosings = (orderedIds) =>
     setCardClosings((prev) => applyOrder(prev, orderFromSequence(orderedIds)));
 
@@ -992,6 +999,7 @@ export default function HomeScreen({ email, onSignOut }) {
       onAdd={guard(() => setClosingModal({ item: null }))}
       onEdit={guard((it) => setClosingModal({ item: it }))}
       onDelete={guard((it) => setConfirming({ mode: "closing", item: it }))}
+      onTogglePaid={guard((it) => toggleClosingPaid(it.id))}
       onReorder={editable ? reorderClosings : undefined}
       onDragChange={setDragging}
     />

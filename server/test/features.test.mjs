@@ -162,3 +162,51 @@ test("formas: lista para os seletores junta o cadastro e nomes usados fora dele"
   await db.replaceMonthData(A, DEC, [bill({ paymentMethod: "Boleto avulso" })], []);
   assert.deepEqual(await db.getPaymentMethods(A), ["Cartão B", "Cartão A", "Boleto avulso"]);
 });
+
+/* ---------- fechamento de cartão pago ---------- */
+
+const closings = async (month, email = A) => (await (await call(`/api/card-closings?month=${month}`, { email })).json()).items;
+const putClosings = (month, items, email = A) => call(`/api/card-closings?month=${month}`, { method: "PUT", body: { items }, email });
+
+test("fechamento: marcar como pago grava e volta no GET", async () => {
+  const r = await putClosings(DEC, [
+    { id: "c1", cardName: "Cartão Nubank", value: 1100, paidAt: "2030-12-09" },
+    { id: "c2", cardName: "Cartão Sams", value: 960, paidAt: null },
+  ]);
+  assert.equal(r.status, 200);
+  const items = await closings(DEC);
+  assert.equal(items.find((c) => c.id === "c1").paidAt, "2030-12-09");
+  assert.equal(items.find((c) => c.id === "c2").paidAt, null);
+});
+
+test("fechamento: cliente antigo (sem a chave paidAt) não apaga o pago", async () => {
+  await putClosings(DEC, [{ id: "c1", cardName: "Cartão Nubank", value: 1100, paidAt: "2030-12-09" }]);
+  /* O app antigo regrava a lista inteira sem conhecer o campo. */
+  await putClosings(DEC, [
+    { id: "c1", cardName: "Cartão Nubank", value: 1150 },
+    { id: "c2", cardName: "Cartão Sams", value: 960 },
+  ]);
+  const items = await closings(DEC);
+  assert.equal(items.find((c) => c.id === "c1").paidAt, "2030-12-09");
+  assert.equal(items.find((c) => c.id === "c1").value, 1150);
+  assert.equal(items.find((c) => c.id === "c2").paidAt, null);
+});
+
+test("fechamento: paidAt null desmarca; data inválida vira nulo", async () => {
+  await putClosings(DEC, [{ id: "c1", cardName: "Cartão Nubank", value: 1100, paidAt: "2030-12-09" }]);
+  await putClosings(DEC, [{ id: "c1", cardName: "Cartão Nubank", value: 1100, paidAt: null }]);
+  assert.equal((await closings(DEC))[0].paidAt, null);
+  await putClosings(DEC, [{ id: "c1", cardName: "Cartão Nubank", value: 1100, paidAt: "ontem" }]);
+  assert.equal((await closings(DEC))[0].paidAt, null);
+});
+
+test("fechamento: o pago é de cada mês e de cada conta", async () => {
+  await putClosings(DEC, [{ id: "c1", cardName: "Cartão Nubank", value: 1100, paidAt: "2030-12-09" }]);
+  await putClosings(JAN, [{ id: "c9", cardName: "Cartão Nubank", value: 800 }]);
+  assert.equal((await closings(JAN))[0].paidAt, null);
+  assert.deepEqual(await closings(DEC, B), []);
+  /* B regravando um id igual na conta dele não herda o pago de A. */
+  await putClosings(DEC, [{ id: "c1-b", cardName: "Cartão B", value: 10 }], B);
+  assert.equal((await closings(DEC, B))[0].paidAt, null);
+  assert.equal((await closings(DEC))[0].paidAt, "2030-12-09");
+});
