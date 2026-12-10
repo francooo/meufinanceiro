@@ -93,3 +93,14 @@ export const uid = () =>
     : "id-" + Math.random().toString(36).slice(2) + Date.now();
 
 export const sumValues = (items) => items.reduce((s, i) => s + (Number(i.value) || 0), 0);
+
+/* Fechamentos do mes: quanto soma, quanto ja foi pago e quanto falta. O numero
+   grande da aba e o que falta pagar. Espelho de mobile/src/core/group.js. */
+export function closingTotals(items) {
+  const list = Array.isArray(items) ? items : [];
+  const val = (i) => Number(i.value) || 0;
+  const total = list.reduce((s, i) => s + val(i), 0);
+  const paidItems = list.filter((i) => i.paidAt);
+  const paid = paidItems.reduce((s, i) => s + val(i), 0);
+  return { total, paid, remaining: total - paid, paidCount: paidItems.length };
+}

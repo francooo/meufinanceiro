@@ -1,8 +1,8 @@
 /* Cartões — Saldos (cartoes-saldos.jpg) e Fechamentos (cartoes-fechamentos.jpg). */
-import { CreditCard, Info, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { CheckCircle2, CircleDashed, CreditCard, Info, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { ActionMenu, Button, EmptyState, IconAction, IconBubble, PageHeader, Panel, PanelTitle } from "../ui/core.jsx";
 import { paymentMethodMeta } from "../lib/catalog.jsx";
-import { fmt, formatDateBR, formatDayMonth, monthLabel, monthName, sumValues } from "../lib/format.js";
+import { closingTotals, fmt, formatDateBR, formatDayMonth, monthLabel, monthName } from "../lib/format.js";
 import { BigAmount, SummaryLabel } from "./shared.jsx";
 
 const CARD_STYLES = [
@@ -183,8 +183,8 @@ export function CartoesSaldos({ cards, unregistered, month, canAdd, onAdd, onEdi
   );
 }
 
-export function CartoesFechamentos({ items, month, onAdd, onEdit, onDelete }) {
-  const total = sumValues(items);
+export function CartoesFechamentos({ items, month, onAdd, onEdit, onDelete, onTogglePaid }) {
+  const { total, paid, remaining } = closingTotals(items);
   return (
     <div>
       <PageHeader
@@ -196,8 +196,14 @@ export function CartoesFechamentos({ items, month, onAdd, onEdit, onDelete }) {
       <Panel className="mb-4 flex items-center gap-5 sm:gap-7">
         <IconBubble icon={CreditCard} size="lg" />
         <div className="min-w-0">
-          <p className="text-[15px] sm:text-[17px] text-positive">Total a pagar em {monthLabel(month)}</p>
-          <BigAmount className="mt-1 !text-forest-2 dark:!text-heading">{fmt(total)}</BigAmount>
+          {/* O número grande é o que FALTA pagar; o já pago vai na linha de baixo. */}
+          <p className="text-[15px] sm:text-[17px] text-positive">Falta pagar em {monthLabel(month)}</p>
+          <BigAmount className="mt-1 !text-forest-2 dark:!text-heading">{fmt(remaining)}</BigAmount>
+          {paid > 0 && (
+            <p className="mt-1 text-[14px] text-muted tabular-nums">
+              {remaining === 0 ? "Tudo pago · " : ""}Pago: {fmt(paid)} de {fmt(total)}
+            </p>
+          )}
         </div>
       </Panel>
 
@@ -214,14 +220,21 @@ export function CartoesFechamentos({ items, month, onAdd, onEdit, onDelete }) {
           <div className="border-t border-line">
             {items.map((it) => (
               <div key={it.id} className="flex items-center gap-3 sm:gap-4 py-4 border-b border-line">
-                <IconBubble icon={CreditCard} />
+                <IconBubble icon={it.paidAt ? CheckCircle2 : CreditCard} />
                 <div className="min-w-0 flex-1">
-                  <p className="font-display text-[17px] sm:text-[19px] text-ink truncate">{it.cardName}</p>
-                  <p className="text-[13px] sm:text-[14px] text-muted">Fechamento de {monthName(month)}</p>
+                  <p className={"font-display text-[17px] sm:text-[19px] truncate " + (it.paidAt ? "text-muted" : "text-ink")}>{it.cardName}</p>
+                  <p className={"text-[13px] sm:text-[14px] " + (it.paidAt ? "text-positive" : "text-muted")}>
+                    {it.paidAt ? `Pago em ${formatDateBR(it.paidAt)}` : `Fechamento de ${monthName(month)}`}
+                  </p>
                 </div>
-                <span className="font-display text-[17px] sm:text-[21px] text-heading tabular-nums sm:pr-4 sm:border-r border-line">{fmt(it.value)}</span>
+                <span className={"font-display text-[17px] sm:text-[21px] tabular-nums sm:pr-4 sm:border-r border-line " + (it.paidAt ? "text-muted line-through" : "text-heading")}>{fmt(it.value)}</span>
                 <IconAction icon={Pencil} label="Editar" onClick={() => onEdit(it)} />
-                <ActionMenu items={[{ label: "Excluir", icon: Trash2, onClick: () => onDelete(it), danger: true }]} />
+                <ActionMenu
+                  items={[
+                    onTogglePaid && { label: it.paidAt ? "Desmarcar pago" : "Marcar como pago", icon: it.paidAt ? CircleDashed : CheckCircle2, onClick: () => onTogglePaid(it) },
+                    { label: "Excluir", icon: Trash2, onClick: () => onDelete(it), danger: true },
+                  ]}
+                />
               </div>
             ))}
           </div>

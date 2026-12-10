@@ -1074,6 +1074,13 @@ export default function App() {
   /* Comprado com um mês aberto ganha uma data DENTRO desse mês (como os
      desejos): o item aparece no mês em que foi marcado e não se repete no
      seguinte. */
+  /* Fechamento pago: data dentro do mês do fechamento, como os itens das listas.
+     O efeito de autosave dos fechamentos grava. */
+  const toggleClosingPaid = (id) => {
+    const paidAt = doneDateForMonth(month);
+    setCardClosings((prev) => prev.map((c) => (c.id === id ? { ...c, paidAt: c.paidAt ? null : paidAt } : c)));
+  };
+
   const toggleShoppingItemDone = (listType, id) => {
     const doneAt = doneDateForMonth(month);
     setShoppingLists((prev) => ({
@@ -1313,6 +1320,7 @@ export default function App() {
                 onAdd={() => setModal({ mode: "closing", item: null })}
                 onEdit={(item) => setModal({ mode: "closing", item })}
                 onDelete={askDelete("closing")}
+                onTogglePaid={(item) => toggleClosingPaid(item.id)}
               />
             )}
 
