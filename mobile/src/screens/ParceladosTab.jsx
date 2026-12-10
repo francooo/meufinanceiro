@@ -10,6 +10,7 @@ import { buildInstallmentsView, monthKeyOf } from "../core/installments";
 import { BigAmount, Chip, EmptyState, FilterChip, IconBubble, Meter, OptionSheet, PageHeader, Panel, Skeleton } from "../ui/kit";
 import { STROKE } from "../ui/icons";
 import { NUM, useTheme } from "../ui/theme";
+import { SelectCheckbox, SelectionHint } from "../ui/SelectionBar";
 
 /* "2027-03" -> "mar/27" */
 const shortMonth = (key) => {
@@ -18,15 +19,27 @@ const shortMonth = (key) => {
   return `${SHORT_MONTHS[m - 1] || ""}/${String(y).slice(2)}`;
 };
 
-function PurchaseRow({ p, onOpen, first }) {
+/* No modo soma, a caixinha marca a parcela do mes aberto — que e a propria
+   linha de gasto (mesma chave de Gastos, entao nao soma duas vezes). Compra
+   sem parcela neste mes nao tem o que somar e fica sem caixinha. */
+function PurchaseRow({ p, onOpen, first, selecting, isSelected, onToggleSelect }) {
   const { colors } = useTheme();
   const parcelas = p.remainingCount === 1 ? "parcela" : "parcelas";
+  const canSelect = selecting && !!p.currentId;
   return (
+    <View className={"flex-row items-center gap-2 " + (first ? "" : "border-t border-line")}>
+    {canSelect ? (
+      <SelectCheckbox
+        selected={isSelected ? isSelected(p.currentId) : false}
+        onToggle={() => onToggleSelect(p.currentId, p.currentValue)}
+        label={`Somar parcela ${p.currentNumber} de ${p.description}`}
+      />
+    ) : null}
     <Touchable
       variant="row"
       onPress={() => onOpen(p.nextOpen?.month || p.endMonth)}
       accessibilityLabel={`${p.description}, ${p.paidCount} de ${p.total} pagas`}
-      className={"flex-row items-center gap-3 py-3.5 " + (first ? "" : "border-t border-line")}
+      className="flex-1 flex-row items-center gap-3 py-3.5"
     >
       <IconBubble icon={CreditCard} tone={p.done ? "green" : "gold"} size="sm" />
       <View className="flex-1 min-w-0 gap-1">
@@ -65,10 +78,11 @@ function PurchaseRow({ p, onOpen, first }) {
         )}
       </View>
     </Touchable>
+    </View>
   );
 }
 
-export default function ParceladosTab({ purchases, month, error, onRetry, onOpenMonth }) {
+export default function ParceladosTab({ purchases, month, error, onRetry, onOpenMonth, selecting, isSelected, onToggleSelect }) {
   const { colors } = useTheme();
   const [method, setMethod] = useState("");
   const [picker, setPicker] = useState(false);
@@ -106,6 +120,9 @@ export default function ParceladosTab({ purchases, month, error, onRetry, onOpen
         </Panel>
       ) : (
         <>
+          {selecting ? (
+            <SelectionHint text={`Selecione as parcelas de ${monthLabel(today).toLowerCase()} que deseja somar`} />
+          ) : (
           <Panel className="flex-row items-center gap-4">
             <IconBubble icon={CalendarClock} tone="coral" size="lg" />
             <View className="flex-1 min-w-0">
@@ -116,6 +133,7 @@ export default function ParceladosTab({ purchases, month, error, onRetry, onOpen
               </Text>
             </View>
           </Panel>
+          )}
 
           <Panel>
             <Text className="font-display text-[17px] text-heading mb-2">Parcelas por mês</Text>
@@ -154,7 +172,7 @@ export default function ParceladosTab({ purchases, month, error, onRetry, onOpen
                 Nenhuma compra em andamento{method ? " nesta forma de pagamento" : ""}.
               </Text>
             ) : (
-              view.active.map((p, i) => <PurchaseRow key={p.group} p={p} onOpen={onOpenMonth} first={i === 0} />)
+              view.active.map((p, i) => <PurchaseRow key={p.group} p={p} onOpen={onOpenMonth} first={i === 0} selecting={selecting} isSelected={isSelected} onToggleSelect={onToggleSelect} />)
             )}
 
             {view.done.length > 0 ? (
@@ -163,7 +181,7 @@ export default function ParceladosTab({ purchases, month, error, onRetry, onOpen
                   {showDone ? <ChevronDown size={16} color={colors.muted} strokeWidth={STROKE} /> : <ChevronRight size={16} color={colors.muted} strokeWidth={STROKE} />}
                   <Text className="font-brand-semibold text-[13px] text-muted">Quitadas ({view.done.length})</Text>
                 </Touchable>
-                {showDone ? view.done.map((p, i) => <PurchaseRow key={p.group} p={p} onOpen={onOpenMonth} first={i === 0} />) : null}
+                {showDone ? view.done.map((p, i) => <PurchaseRow key={p.group} p={p} onOpen={onOpenMonth} first={i === 0} selecting={selecting} isSelected={isSelected} onToggleSelect={onToggleSelect} />) : null}
               </View>
             ) : null}
           </Panel>

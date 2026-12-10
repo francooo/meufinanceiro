@@ -354,3 +354,53 @@ test("fechamento: o topo mostra o que falta; o pago fica à parte", () => {
   assert.equal(closingTotals(items.map((i) => ({ ...i, paidAt: "2026-12-09" }))).remaining, 0);
   assert.deepEqual(closingTotals([]), { total: 0, paid: 0, remaining: 0, paidCount: 0 });
 });
+
+/* ---------- calculadora que acompanha a navegacao ---------- */
+import { selKey, selectionLabel, selectionStats, toggleKey } from "../src/core/selection.js";
+
+test("calculadora: item de outro mes continua somado pelo valor do retrato", () => {
+  let sel = new Map();
+  sel = toggleKey(sel, "expense", "e1", "2026-12", 100);
+  sel = toggleKey(sel, "closing", "c1", "2026-12", 1100);
+  // trocou para janeiro: dezembro nao esta carregado
+  sel = toggleKey(sel, "income", "i1", "2027-01", 500);
+  const st = selectionStats(sel, [["expense", []], ["income", [{ id: "i1", value: 500 }]], ["closing", []]], "2027-01");
+  assert.equal(st.count, 3);
+  assert.equal(st.outflow, 1200);
+  assert.equal(st.inflow, 500);
+  assert.equal(st.months, 2);
+  assert.ok(st.mixed);
+  assert.equal(selectionLabel(st), "3 itens · 1 gasto · 1 ganho · 1 fechamento · 2 meses");
+});
+
+test("calculadora: no mes aberto vale o valor vivo; item excluido sai da conta", () => {
+  let sel = toggleKey(new Map(), "expense", "e1", "2026-12", 100);
+  sel = toggleKey(sel, "expense", "e2", "2026-12", 50);
+  const st = selectionStats(sel, [["expense", [{ id: "e1", value: 130 }]]], "2026-12");
+  assert.equal(st.count, 1);
+  assert.equal(st.outflow, 130);
+  assert.equal(st.months, 1);
+  assert.equal(selectionLabel(st), "1 gasto");
+});
+
+test("calculadora: parcela marcada em Parcelados e em Gastos e o mesmo item", () => {
+  // Parcelados usa a chave do gasto da parcela; marcar de novo desmarca
+  let sel = toggleKey(new Map(), "expense", "p3", "2026-12", 200);
+  assert.ok(sel.has(selKey("expense", "p3", "2026-12")));
+  sel = toggleKey(sel, "expense", "p3", "2026-12", 200);
+  assert.equal(sel.size, 0);
+  // o mesmo id em outro mes e outra chave
+  assert.notEqual(selKey("expense", "p3", "2026-12"), selKey("expense", "p3", "2027-01"));
+});
+
+test("calculadora: cartao e fechamento somam como saida; globais ignoram o mes", () => {
+  let sel = toggleKey(new Map(), "card", "k1", "2026-12", 800);
+  sel = toggleKey(sel, "serasa", "s1", "2026-12", 300);
+  assert.ok(sel.has("serasa:s1")); // global: sem mes na chave
+  const st = selectionStats(sel, [["card", [{ id: "k1", value: 800 }]], ["serasa", [{ id: "s1", value: 300 }]]], "2027-01");
+  // cartao de dezembro vem do retrato; a divida e global, valor vivo
+  assert.equal(st.outflow, 1100);
+  assert.equal(st.inflow, 0);
+  assert.equal(st.months, 1);
+  assert.equal(selectionLabel(st), "2 itens · 1 cartão · 1 dívida");
+});

@@ -70,6 +70,10 @@ export function summarizePurchase(purchase, month = monthKeyOf()) {
     remainingCount: open.length,
     remainingAmount: open.reduce((s, p) => s + p.value, 0),
     currentNumber: current ? current.number : null,
+    /* Parcela do mes aberto, para a calculadora: ela E a linha de gasto. */
+    currentId: current?.id || null,
+    currentValue: current ? current.value : 0,
+    currentPaid: current ? current.paid : false,
     firstMonth: all[0]?.month || null,
     endMonth: all[all.length - 1]?.month || null,
     nextOpen,
