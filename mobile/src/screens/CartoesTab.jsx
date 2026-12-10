@@ -6,6 +6,7 @@ import { CreditCard, Info, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, Wall
 import { fmt, formatDateBR, formatDayMonth, monthLabel } from "../core/format";
 import { ActionSheet, BigAmount, Button, EmptyState, IconBubble, IconButton, PageHeader, Panel, SectionTitle } from "../ui/kit";
 import { NUM, useTheme } from "../ui/theme";
+import { SelectCheckbox, SelectionHint } from "../ui/SelectionBar";
 
 const CARD_STYLES = [
   ["#0c654a", "#082f26"],
@@ -46,7 +47,7 @@ function CardStat({ label, value, sub, tone }) {
   );
 }
 
-export default function CartoesTab({ cards, unregistered, month, canAdd, onAdd, onEdit, onUpdateBalance, onDelete }) {
+export default function CartoesTab({ cards, unregistered, month, selecting, isSelected, onToggleSelect, canAdd, onAdd, onEdit, onUpdateBalance, onDelete }) {
   const { colors } = useTheme();
   const [menu, setMenu] = useState(null);
   const totalRestante = cards.reduce((s, c) => s + c.remaining, 0);
@@ -55,7 +56,9 @@ export default function CartoesTab({ cards, unregistered, month, canAdd, onAdd, 
     <View className="gap-3.5">
       <PageHeader title="Cartões" subtitle="Acompanhe saldos e gastos por cartão" action={<Button label="Novo cartão" icon={Plus} onPress={() => onAdd()} disabled={!canAdd} />} />
 
-      {cards.length > 0 ? (
+      {selecting && cards.length > 0 ? (
+        <SelectionHint text={`Selecione os cartões para somar os gastos de ${monthLabel(month).toLowerCase()}`} />
+      ) : cards.length > 0 ? (
         <Panel>
           <View className="flex-row items-center gap-1.5">
             <Text className="font-display-regular text-[15px] text-ink">Sobra somada em {monthLabel(month)}</Text>
@@ -79,6 +82,18 @@ export default function CartoesTab({ cards, unregistered, month, canAdd, onAdd, 
         const skipped = c.scope === "before";
         return (
           <Panel key={c.id} className="gap-4">
+            {selecting ? (
+              <View className="flex-row items-center gap-2 -my-1">
+                <SelectCheckbox
+                  selected={isSelected ? isSelected(c.id) : false}
+                  onToggle={() => onToggleSelect(c.id, c.spent)}
+                  label={`Somar gastos de ${c.paymentMethod}`}
+                />
+                <Text className="font-brand text-[13px] text-muted flex-1" style={NUM} numberOfLines={1}>
+                  Somar gastos do mês · {fmt(c.spent)}
+                </Text>
+              </View>
+            ) : null}
             <BankCard name={c.paymentMethod} lastDigits={c.lastDigits} styleIndex={idx} />
             <View className="flex-row gap-3">
               <CardStat label="Saldo registrado" value={fmt(c.balance)} sub={`Registrado em ${formatDayMonth(c.referenceDate)}`} />

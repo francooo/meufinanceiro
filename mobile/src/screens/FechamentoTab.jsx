@@ -7,11 +7,12 @@ import { closingTotals } from "../core/group";
 import { ActionSheet, BigAmount, Button, EmptyState, IconBubble, IconButton, InfoNote, PageHeader, Panel, SectionTitle } from "../ui/kit";
 import { DraggableList } from "../ui/DraggableList";
 import { NUM } from "../ui/theme";
+import { SelectCheckbox, SelectionHint } from "../ui/SelectionBar";
 
 /* Fechamento de cartao do mes: lista de {nome, valor} presa ao mes acessado.
    A ordem e o campo `order` (reordenavel por arraste), com fallback alfabetico
    — igual ao que o backend ja devolve em getCardClosings. */
-export default function FechamentoTab({ items, month, onAdd, onEdit, onDelete, onTogglePaid, onReorder, onDragChange }) {
+export default function FechamentoTab({ items, month, selecting, isSelected, onToggleSelect, onAdd, onEdit, onDelete, onTogglePaid, onReorder, onDragChange }) {
   const [menu, setMenu] = useState(null);
   const { total, paid, remaining } = useMemo(() => closingTotals(items), [items]);
   /* Ordena localmente para o arraste refletir na hora: ao soltar, so o campo
@@ -26,12 +27,14 @@ export default function FechamentoTab({ items, month, onAdd, onEdit, onDelete, o
       }),
     [items]
   );
-  const canDrag = !!onReorder && sorted.length > 1;
+  /* Arrastar e marcar disputam o mesmo toque: no modo soma a lista fica parada. */
+  const canDrag = !!onReorder && sorted.length > 1 && !selecting;
 
   /* Pago: icone de concluido, "Pago em dd/mm" e valor riscado — mesmo idioma
      das listas. A linha nao muda de lugar: a ordem continua a do arraste. */
   const rowFor = (it, idx) => (
     <View key={it.id} className={"flex-row items-center gap-3 px-3.5 py-3 bg-surface " + (idx > 0 ? "border-t border-line" : "")}>
+      {selecting ? <SelectCheckbox selected={isSelected ? isSelected(it.id) : false} onToggle={() => onToggleSelect(it.id)} /> : null}
       <IconBubble icon={it.paidAt ? CheckCircle2 : CreditCard} />
       <View className="flex-1 min-w-0">
         <Text className={"font-display text-[15px] " + (it.paidAt ? "text-muted" : "text-heading")} numberOfLines={1}>
@@ -52,6 +55,9 @@ export default function FechamentoTab({ items, month, onAdd, onEdit, onDelete, o
     <View className="gap-3.5">
       <PageHeader title="Fechamentos de cartão" subtitle="Planeje os valores a pagar em cada cartão" />
 
+      {selecting ? (
+        <SelectionHint text="Selecione os fechamentos que deseja somar" />
+      ) : (
       <Panel className="flex-row items-center gap-4">
         <IconBubble icon={CreditCard} size="lg" />
         <View className="flex-1 min-w-0">
@@ -65,6 +71,7 @@ export default function FechamentoTab({ items, month, onAdd, onEdit, onDelete, o
           ) : null}
         </View>
       </Panel>
+      )}
 
       <Button label="Novo fechamento" icon={Plus} size="lg" onPress={onAdd} />
 

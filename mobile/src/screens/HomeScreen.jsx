@@ -9,7 +9,7 @@ import { CATS, PAYMENT_METHODS, SERASA_CATS, allPaymentMethods } from "../core/c
 import { buildCardsWithUsage, canAddCard, spentByPaymentMethod, unregisteredMethodSpend, upfrontByPaymentMethod } from "../core/cards";
 import { applyOrder, orderFromSequence, reorderWithin } from "../core/reorder";
 import { doneDateForMonth } from "../core/checklist";
-import { pruneMonthKeys, selectionStats, toggleKey } from "../core/selection";
+import { selKey, selectionStats, toggleKey } from "../core/selection";
 import { uid } from "../core/uid";
 import { installmentChanges } from "../core/installments";
 import { buildNewEntry, hasNextParcels } from "../core/entry";
@@ -68,7 +68,9 @@ export default function HomeScreen({ email, onSignOut }) {
   /* Selecao e estado de UI puro: nunca entra nos objetos de dado, senao cada
      toque de caixinha faria um PUT da colecao inteira. */
   const [selecting, setSelecting] = useState(false);
-  const [selectedKeys, setSelectedKeys] = useState(() => new Set());
+  /* Map chave -> retrato { kind, id, month, value }: a calculadora acompanha a
+     troca de aba e de mes (core/selection.js). */
+  const [selectedKeys, setSelectedKeys] = useState(() => new Map());
   /* A barra de selecao cresce uma linha quando entra e sai se misturam, entao
      ela e MEDIDA em vez de estimada; o FAB tem tamanho fixo. Sem isto, os
      botoes da ultima linha ficam por baixo e nao dao para tocar. */
@@ -243,11 +245,6 @@ export default function HomeScreen({ email, onSignOut }) {
     });
     return () => sub.remove();
   }, [loadMonth, loadGlobals]);
-
-  /* Trocar de mes invalida so as chaves do mes; as colecoes globais seguem. */
-  useEffect(() => {
-    setSelectedKeys(pruneMonthKeys);
-  }, [month]);
 
   /* Reforco defensivo: trocar de aba ou de mes nunca pode deixar o scroll preso
      por um arraste que foi interrompido antes de terminar. O cleanup do
@@ -774,35 +771,6 @@ export default function HomeScreen({ email, onSignOut }) {
     return [...new Set(all.filter((p) => p && !known.has(p)))].sort();
   }, [savedMethods, expenses]);
 
-  const stats = useMemo(
-    () =>
-      selectionStats(selectedKeys, [
-        ["expense", expenses],
-        ["income", incomes],
-        ["wish", wishlist],
-        ["mercado", shopping.mercado],
-        ["farmacia", shopping.farmacia],
-        ["serasa", serasa],
-      ]),
-    [selectedKeys, expenses, incomes, wishlist, shopping, serasa]
-  );
-
-  /* Fechamento fica de fora do FAB de selecao: nao e item de fluxo de caixa e
-     nao entra em SELECTION_SOURCES, igual a Cartoes. */
-  const fabVisible =
-    !selecting && tab !== "overview" && tab !== "cartoes" && tab !== "fechamento" && tab !== "config" && tab !== "parcelados";
-  /* A barra de abas e irma do scroll (nao fica por cima), entao o espaco extra
-     e so o do FAB ou da barra de soma, que flutuam acima dela. */
-  /* A assistente fica em todas as abas, menos durante a soma e o arraste. */
-  const assistantFabVisible = !selecting && !dragging;
-  const bottomGap = (selecting ? barHeight + 10 : fabVisible ? 56 + 14 : 0) + (assistantFabVisible ? ASSISTANT_FAB_SPACE : 0);
-
-  const selProps = (kind) => ({
-    selecting,
-    isSelected: (id) => selectedKeys.has(`${kind}:${id}`),
-    onToggleSelect: (id) => setSelectedKeys((prev) => toggleKey(prev, kind, id)),
-  });
-
   const spent = useMemo(() => spentByPaymentMethod(expenses), [expenses]);
   const upfront = useMemo(() => upfrontByPaymentMethod(expenses), [expenses]);
   const cardsWithUsage = useMemo(
@@ -810,6 +778,49 @@ export default function HomeScreen({ email, onSignOut }) {
     [cards, spent, month, upfront]
   );
   const unregistered = useMemo(() => unregisteredMethodSpend(cards, spent), [cards, spent]);
+
+  /* Colecoes que a calculadora le. Cartao soma o gasto dele no mes aberto;
+     parcela de Parcelados e a propria linha de gasto (bucket "expense"). */
+  const selBuckets = useMemo(
+    () => ({
+      expense: expenses,
+      income: incomes,
+      closing: cardClosings,
+      card: cardsWithUsage.map((c) => ({ id: c.id, value: c.spent })),
+      wish: wishlist,
+      mercado: shopping.mercado,
+      farmacia: shopping.farmacia,
+      serasa,
+    }),
+    [expenses, incomes, cardClosings, cardsWithUsage, wishlist, shopping, serasa]
+  );
+
+  const stats = useMemo(
+    () => selectionStats(selectedKeys, Object.entries(selBuckets), month),
+    [selectedKeys, selBuckets, month]
+  );
+
+  /* Toda aba com itens soma; so Inicio e Configuracoes ficam sem o botao. A
+     barra, uma vez aberta, segue visivel em qualquer aba e mes. */
+  const fabVisible = !selecting && tab !== "overview" && tab !== "config";
+  /* A barra de abas e irma do scroll (nao fica por cima), entao o espaco extra
+     e so o do FAB ou da barra de soma, que flutuam acima dela. */
+  /* A assistente fica em todas as abas, menos durante a soma e o arraste. */
+  const assistantFabVisible = !selecting && !dragging;
+  const bottomGap = (selecting ? barHeight + 10 : fabVisible ? 56 + 14 : 0) + (assistantFabVisible ? ASSISTANT_FAB_SPACE : 0);
+
+  /* O retrato guarda o valor visto ao marcar: e ele que conta depois que a
+     pessoa troca de mes. `fallback` cobre quem nao esta na colecao (nunca
+     deveria acontecer, mas a soma nao pode virar NaN). */
+  const selProps = (kind) => ({
+    selecting,
+    isSelected: (id) => selectedKeys.has(selKey(kind, id, month)),
+    onToggleSelect: (id, fallback = 0) => {
+      const it = (selBuckets[kind] || []).find((x) => x.id === id);
+      setSelectedKeys((prev) => toggleKey(prev, kind, id, month, it ? it.value : fallback));
+    },
+  });
+
 
   const vaRecebido = useMemo(() => totalOf(incomes.filter((i) => i.voucherIncome)), [incomes]);
   const vaUsado = useMemo(() => totalOf(expenses.filter((e) => e.paidWithVoucher)), [expenses]);
@@ -834,7 +845,7 @@ export default function HomeScreen({ email, onSignOut }) {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (selecting) {
         setSelecting(false);
-        setSelectedKeys(new Set());
+        setSelectedKeys(new Map());
         return true;
       }
       if (tab !== "overview") {
@@ -967,7 +978,7 @@ export default function HomeScreen({ email, onSignOut }) {
     />
   ) : tab === "parcelados" ? (
     /* Ramo proprio ANTES do ChecklistTab, que e o ramo padrao do ternario. */
-    <ParceladosTab purchases={installments} month={month} error={installmentsError} onRetry={loadInstallmentsView} onOpenMonth={openPurchaseMonth} />
+    <ParceladosTab {...selProps("expense")} purchases={installments} month={month} error={installmentsError} onRetry={loadInstallmentsView} onOpenMonth={openPurchaseMonth} />
   ) : tab === "serasa" ? (
     <SerasaTab
       {...selProps("serasa")}
@@ -982,6 +993,7 @@ export default function HomeScreen({ email, onSignOut }) {
     />
   ) : tab === "cartoes" ? (
     <CartoesTab
+      {...selProps("card")}
       cards={cardsWithUsage}
       unregistered={unregistered}
       month={month}
@@ -994,6 +1006,7 @@ export default function HomeScreen({ email, onSignOut }) {
     />
   ) : tab === "fechamento" ? (
     <FechamentoTab
+      {...selProps("closing")}
       items={cardClosings}
       month={month}
       onAdd={guard(() => setClosingModal({ item: null }))}
@@ -1088,8 +1101,6 @@ export default function HomeScreen({ email, onSignOut }) {
           {content}
         </KeyboardAwareScrollView>
 
-        {/* Cartoes fica de fora: saldo de cartao nao e item de fluxo de caixa, e
-            SELECTION_SOURCES nao o registra — uma chave "card:" quebraria a soma. */}
         {fabVisible ? <SelectionFab onPress={() => setSelecting(true)} bottom={overlayBottom + 4} /> : null}
 
         {assistantFabVisible ? (
@@ -1101,10 +1112,10 @@ export default function HomeScreen({ email, onSignOut }) {
             onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)}
             bottom={overlayBottom}
             stats={stats}
-            onClear={() => setSelectedKeys(new Set())}
+            onClear={() => setSelectedKeys(new Map())}
             onClose={() => {
               setSelecting(false);
-              setSelectedKeys(new Set());
+              setSelectedKeys(new Map());
             }}
           />
         ) : null}
