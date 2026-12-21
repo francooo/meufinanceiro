@@ -1835,3 +1835,28 @@ export async function getPriceRows(email, q) {
   );
   return rows;
 }
+
+/* Inflação da cesta: todas as linhas de nota da conta (o cálculo agrupa por
+   mês e produto em receipt-core). */
+export async function getInflationRows(email) {
+  const { rows } = await pool.query(
+    `SELECT ri.norm_name AS "normName", ri.name, ri.unit_price AS "unitPrice", ri.total, r.issued_on AS date
+     FROM receipt_items ri
+     JOIN receipts r ON r.user_email = ri.user_email AND r.id = ri.receipt_id
+     WHERE ri.user_email = $1
+     ORDER BY r.issued_on
+     LIMIT 20000`,
+    [normalizeEmail(email)]
+  );
+  return rows;
+}
+
+/* Raio-X: só cabeçalho das notas (loja, tipo, total, data) dos meses pedidos. */
+export async function getReceiptTotals(email, months) {
+  const { rows } = await pool.query(
+    `SELECT store_name AS "storeName", kind, total, issued_on AS date
+     FROM receipts WHERE user_email = $1 AND substr(issued_on, 1, 7) = ANY($2::text[])`,
+    [normalizeEmail(email), months]
+  );
+  return rows;
+}

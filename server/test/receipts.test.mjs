@@ -205,3 +205,34 @@ test("leitura da foto: sem foto é 400; sem a chave da Groq, 503 (nada é gravad
   pdf.append("photos", new Blob([Buffer.from("x")], { type: "application/pdf" }), "nota.pdf");
   assert.equal((await fetch(base + "/api/receipts/read", { method: "POST", headers: { Authorization: `Bearer ${tokenA}` }, body: pdf })).status, 400);
 });
+
+test("inflação e raio-X a partir das notas salvas", async () => {
+  await db.replaceMonthData(A, "2025-02", [], []);
+  await call("POST", "/api/receipts", nota({
+    id: "fev", accessKey: null, date: "2025-02-10", expenseId: "g-fev", total: 30.9,
+    items: [{ name: "Leite integral 1 L", qty: 2, unitPrice: 5, total: 10 }, { name: "Arroz Tio João 5 kg", qty: 1, unitPrice: 20.9, total: 20.9 }],
+  }));
+  await call("POST", "/api/receipts", nota()); // março: leite 5,50 (+10%), arroz 29,90
+  await call("POST", "/api/receipts", nota({ id: "far", accessKey: null, time: "09:00", expenseId: "g-far", kind: "farmacia", store: { name: "Drogasil" }, total: 20, items: [{ name: "Dipirona", total: 20 }] }));
+
+  const inf = await (await call("GET", "/api/prices/inflation")).json();
+  assert.deepEqual(inf.months.map((m) => m.month), ["2025-02", "2025-03"]);
+  assert.equal(inf.months[1].matched, 2);
+  assert.ok(inf.months[1].change > 0);
+  assert.equal(inf.movers[0].name, "Arroz Tio João 5 kg");
+
+  const s = await (await call("GET", `/api/receipts/summary?month=${MONTH}`)).json();
+  assert.equal(s.total, 60);
+  assert.deepEqual(s.byKind, { mercado: 40, farmacia: 20 });
+  assert.equal(s.previous.total, 30.9);
+  assert.equal((await call("GET", "/api/receipts/summary?month=x")).status, 400);
+  assert.equal((await (await call("GET", `/api/receipts/summary?month=${MONTH}`, undefined, tokenB)).json()).total, 0);
+});
+
+test("foto da etiqueta: sem foto 400, sem a chave da Groq 503", async () => {
+  delete process.env.GROQ_API_KEY;
+  assert.equal((await fetch(base + "/api/prices/tag", { method: "POST", headers: { Authorization: `Bearer ${tokenA}` }, body: new FormData() })).status, 400);
+  const form = new FormData();
+  form.append("photo", new Blob([Buffer.from([0xff, 0xd8, 0xff, 0xd9])], { type: "image/jpeg" }), "etiqueta.jpg");
+  assert.equal((await fetch(base + "/api/prices/tag", { method: "POST", headers: { Authorization: `Bearer ${tokenA}` }, body: form })).status, 503);
+});

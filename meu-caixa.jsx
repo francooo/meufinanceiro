@@ -24,6 +24,7 @@ import { Desejos } from "./src/web/screens/Listas.jsx";
 import Compras from "./src/web/screens/Compras.jsx";
 import Notas from "./src/web/screens/Notas.jsx";
 import Precos from "./src/web/screens/Precos.jsx";
+import RaioX from "./src/web/screens/RaioX.jsx";
 import { useShopping } from "./src/web/lib/useShopping.js";
 import { defaultListId, itemTotal } from "./src/web/lib/shopping.js";
 import Parcelados from "./src/web/screens/Parcelados.jsx";
@@ -1057,7 +1058,10 @@ export default function App() {
   /* Nota fiscal salva ou desfeita: o gasto dela nasce/some NO SERVIDOR, no mês
      da compra — mesmo cuidado do checkout. Os itens da lista marcados como
      comprados também vêm do servidor. */
+  /* Muda a cada nota salva ou apagada: o raio-X da visão geral recarrega. */
+  const [receiptsVersion, setReceiptsVersion] = useState(0);
   const receiptChanged = async ({ month: changedMonth, expense }) => {
+    setReceiptsVersion((v) => v + 1);
     if (expense) await reloadOpenMonth(changedMonth);
     await shopping.load().catch((err) => showToast(`Falha ao recarregar as listas: ${err.message}`, null));
   };
@@ -1236,6 +1240,7 @@ export default function App() {
                   onNewExpense={() => setModal({ mode: "expense", item: null })}
                   onPair={() => setModal({ mode: "pair" })}
                 />
+                <RaioX month={month} totalGastos={totalGastos} version={receiptsVersion} onGo={setTab} />
               </>
             )}
 

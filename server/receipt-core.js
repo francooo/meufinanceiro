@@ -270,3 +270,113 @@ export function matchListItems(receiptItems, listItems) {
   }
   return out;
 }
+
+/* ---------- inflação da sua cesta (fase 4) ----------
+   Para cada mês com notas: cada produto comprado nele que já tinha preço num
+   mês anterior entra com o peso do que foi gasto nele no mês. A variação do
+   mês é a média ponderada de (preço médio do mês ÷ último preço médio antes).
+   Produto comprado pela primeira vez não entra: não há com o que comparar.
+   `rows`: { normName, name, unitPrice, total, date }. */
+export function basketInflation(rows) {
+  const byMonth = new Map(); // month -> Map(normName -> {spend, qtyWeighted, priceSum, n, name})
+  for (const r of rows || []) {
+    if (!r.normName || !r.date) continue;
+    const m = String(r.date).slice(0, 7);
+    if (!byMonth.has(m)) byMonth.set(m, new Map());
+    const prods = byMonth.get(m);
+    if (!prods.has(r.normName)) prods.set(r.normName, { name: r.name, spend: 0, priceSum: 0, n: 0 });
+    const p = prods.get(r.normName);
+    p.spend += Number(r.total) || 0;
+    p.priceSum += Number(r.unitPrice) || 0;
+    p.n += 1;
+  }
+  const months = [...byMonth.keys()].sort();
+  const lastPrice = new Map(); // normName -> preço médio no último mês em que apareceu
+  const out = [];
+  let movers = [];
+  for (const m of months) {
+    let weighted = 0;
+    let spend = 0;
+    let matched = 0;
+    const monthMovers = [];
+    for (const [key, p] of byMonth.get(m)) {
+      const avg = p.priceSum / p.n;
+      const prev = lastPrice.get(key);
+      if (prev && prev > 0 && p.spend > 0) {
+        weighted += p.spend * (avg / prev);
+        spend += p.spend;
+        matched++;
+        monthMovers.push({ key, name: p.name, before: round2(prev), now: round2(avg), change: round2(((avg - prev) / prev) * 100) });
+      }
+    }
+    for (const [key, p] of byMonth.get(m)) lastPrice.set(key, p.priceSum / p.n);
+    out.push({
+      month: m,
+      change: spend > 0 ? round2((weighted / spend - 1) * 100) : null,
+      matched,
+      products: byMonth.get(m).size,
+    });
+    movers = monthMovers;
+  }
+  movers.sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+  return { months: out, movers: movers.slice(0, 10) };
+}
+
+/* ---------- raio-X do mês (fase 5) ----------
+   `receipts`: { storeName, kind, total, date } das notas do mês e do anterior. */
+export function marketSummary(receipts, month, prevMonth) {
+  const sum = (list) => round2(list.reduce((s, r) => s + (Number(r.total) || 0), 0));
+  const cur = (receipts || []).filter((r) => String(r.date).startsWith(month));
+  const prev = (receipts || []).filter((r) => String(r.date).startsWith(prevMonth));
+  const stores = new Map();
+  for (const r of cur) {
+    const k = r.storeName;
+    if (!stores.has(k)) stores.set(k, { store: k, total: 0, count: 0 });
+    const s = stores.get(k);
+    s.total = round2(s.total + Number(r.total));
+    s.count += 1;
+  }
+  const total = sum(cur);
+  const prevTotal = sum(prev);
+  return {
+    month,
+    total,
+    count: cur.length,
+    byKind: { mercado: sum(cur.filter((r) => r.kind !== "farmacia")), farmacia: sum(cur.filter((r) => r.kind === "farmacia")) },
+    byStore: [...stores.values()].sort((a, b) => b.total - a.total),
+    previous: { month: prevMonth, total: prevTotal, count: prev.length },
+    change: prevTotal > 0 ? round2(((total - prevTotal) / prevTotal) * 100) : null,
+  };
+}
+
+/* ---------- foto da etiqueta (Modo Mercado) ---------- */
+export const TAG_SYSTEM = [
+  "Você lê a foto de uma etiqueta de preço de gôndola de mercado ou farmácia no Brasil.",
+  "Responda SOMENTE com um objeto JSON:",
+  '{"name":"","price":0,"unit":"un","sizeValue":null,"sizeUnit":null,"promo":false}',
+  "- name: o produto como está escrito. price: o preço que a pessoa paga (se houver preço promocional, use ele e promo=true).",
+  "- unit: \"kg\" se o preço for por quilo (produto pesado), senão \"un\".",
+  "- sizeValue/sizeUnit: tamanho da embalagem se estiver escrito (ex.: 5 e \"kg\", 500 e \"g\", 1 e \"l\", 350 e \"ml\").",
+  "- Valores com ponto decimal. Se não for uma etiqueta de preço, responda {\"price\":null}.",
+].join("\n");
+
+export function sanitizeTag(raw) {
+  const price = money(raw?.price);
+  if (price == null || price <= 0) return null;
+  const sizeValue = positive(raw?.sizeValue);
+  const sizeUnit = sizeValue != null ? normalizeUnit(raw?.sizeUnit) : null;
+  return {
+    name: text(raw?.name, 120),
+    price,
+    unit: normalizeUnit(raw?.unit) === "kg" ? "kg" : "un",
+    sizeValue,
+    sizeUnit: sizeValue != null && sizeUnit !== "un" ? sizeUnit : sizeValue != null ? "un" : null,
+    promo: raw?.promo === true,
+  };
+}
+
+/* Mês anterior de "AAAA-MM". */
+export const prevMonthOf = (m) => {
+  const [y, mm] = m.split("-").map(Number);
+  return mm === 1 ? `${y - 1}-12` : `${y}-${String(mm - 1).padStart(2, "0")}`;
+};
