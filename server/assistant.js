@@ -2,6 +2,7 @@
  *
  *   POST /api/assistant/chat        { messages, month, today } → { reply, proposal? }
  *   POST /api/assistant/transcribe  multipart "audio" (m4a)    → { text }
+ *   POST /api/shopping/parse        { text }                   → { items }
  *
  * A chave da Groq (GROQ_API_KEY) vive só aqui, nas variáveis da Vercel. Ela
  * nunca vai para o app: tudo que o Expo embute no APK é legível.
@@ -20,6 +21,7 @@ import {
   MONTH_RE, buildTools, cleanHistory, mergeCategories, monthMentioned, monthSummary, rateLimitInfo,
   rateLimitMessage, runChat, systemPrompt,
 } from "./assistant-core.js";
+import { PARSE_SYSTEM, PARSE_TOOL, parsedItemsFromMessage } from "./shopping-core.js";
 
 const GROQ_URL = "https://api.groq.com/openai/v1";
 /* llama-3.3-70b-versatile foi desligado para contas free/dev em 16/08/2026.
@@ -231,5 +233,45 @@ export function registerAssistantRoutes(app, { requireAuth }) {
         send(res, err, "POST /api/assistant/transcribe");
       }
     });
+  });
+
+  /* "2kg de picanha, carvão e 12 latas de cerveja" → itens da lista. Também só
+     propõe: o app mostra uma caixinha por item e grava os marcados. */
+  app.post("/api/shopping/parse", requireAuth, async (req, res) => {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text) return res.status(400).json({ error: "Escreva o que quer comprar." });
+    if (text.length > 1500) return res.status(400).json({ error: "Texto longo demais. Divida em partes." });
+    if (await overQuota("shopping-parse", req.userEmail, 20, 60)) {
+      return res.status(429).json({ error: "Muitos pedidos seguidos. Aguarde um minuto." });
+    }
+    try {
+      let message = null;
+      for (let i = 0; i < CHAT_MODELS.length; i++) {
+        try {
+          const completion = await groq("/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: CHAT_MODELS[i],
+              temperature: 0,
+              max_completion_tokens: 1500,
+              ...(REASONING ? { reasoning_effort: "low", include_reasoning: false } : null),
+              tools: [PARSE_TOOL],
+              tool_choice: { type: "function", function: { name: "propose_list_items" } },
+              messages: [{ role: "system", content: PARSE_SYSTEM }, { role: "user", content: text }],
+            }),
+          });
+          message = completion?.choices?.[0]?.message;
+          break;
+        } catch (err) {
+          if (!(err instanceof RateLimitError) || i === CHAT_MODELS.length - 1) throw err;
+        }
+      }
+      const items = parsedItemsFromMessage(message);
+      if (items.length === 0) return res.status(422).json({ error: "Não encontrei itens nesse texto. Tente de outro jeito." });
+      res.json({ items });
+    } catch (err) {
+      send(res, err, "POST /api/shopping/parse");
+    }
   });
 }

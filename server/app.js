@@ -17,6 +17,7 @@ import {
   hashPairingCode, PAIR_TTL_MINUTES,
 } from "./auth.js";
 import { registerAssistantRoutes } from "./assistant.js";
+import { registerShoppingRoutes } from "./shopping.js";
 
 const MONTH_RE = /^\d{4}-\d{2}$/;
 
@@ -542,6 +543,9 @@ createRoute("/api/shopping", {
       : null,
   create: (email, b, req) => createShoppingItem(email, req.query.list, { ...b, title: b.title.trim() }),
 });
+
+/* Listas de compras: escrita por item, mover, juntar e finalizar compra. */
+registerShoppingRoutes(app, { requireAuth });
 
 /* Assistente financeira do app (Groq). Só propõe; não grava nada. */
 registerAssistantRoutes(app, { requireAuth });

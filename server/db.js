@@ -1,5 +1,6 @@
 import pg from "pg";
 import { randomUUID } from "node:crypto";
+import { LIST_KINDS, DEFAULT_LIST_NAME, CHECKOUT_CATEGORY, defaultListId, parseQuantityText, sumItems } from "./shopping-core.js";
 
 const { Pool } = pg;
 
@@ -239,6 +240,18 @@ export async function migrate() {
       /* Fechamento de cartao pago: a data (AAAA-MM-DD) ou nulo. Vale so no mes
          do fechamento — fechamento nao passa para o mes seguinte. */
       `ALTER TABLE card_closings ADD COLUMN IF NOT EXISTS paid_at TEXT DEFAULT NULL`,
+      /* Listas de compras ricas (Mercado e Farmacia, fase 1): a lista do item,
+         quantidade numerica, marca, embalagem, carrinho, etiqueta e quem
+         adicionou. Nulos em tudo que ja existe. */
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS list_id TEXT DEFAULT NULL`,
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS qty NUMERIC DEFAULT NULL`,
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS unit TEXT DEFAULT NULL`,
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS brand TEXT DEFAULT NULL`,
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS size_value NUMERIC DEFAULT NULL`,
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS size_unit TEXT DEFAULT NULL`,
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS in_cart_at TEXT DEFAULT NULL`,
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS shelf_price NUMERIC DEFAULT NULL`,
+      `ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS added_by TEXT DEFAULT NULL`,
     ];
     for (const sql of alters) await client.query(sql);
 
@@ -283,6 +296,8 @@ export async function migrate() {
     `);
     await client.query("CREATE UNIQUE INDEX IF NOT EXISTS payment_methods_user_name_idx ON payment_methods (user_email, lower(name))");
     await runOnce(client, "payment_methods_v1", seedPaymentMethods);
+    await migrateShoppingLists(client);
+    await runOnce(client, "shopping_qty_v1", backfillShoppingQty);
 
     await client.query("COMMIT");
   } catch (err) {
@@ -345,6 +360,43 @@ async function migrateOwnership(client) {
   await client.query("CREATE INDEX IF NOT EXISTS incomes_user_month_idx ON incomes (user_email, month)");
   await client.query("CREATE INDEX IF NOT EXISTS card_closings_user_month_idx ON card_closings (user_email, month)");
   await client.query("CREATE INDEX IF NOT EXISTS shopping_items_user_list_idx ON shopping_items (user_email, list_type)");
+}
+
+/* Varias listas por tipo. Idempotente: os itens sem lista vao para a lista
+   padrao do tipo, que e criada para quem ja tinha itens. */
+async function migrateShoppingLists(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS shopping_lists (
+      user_email  TEXT NOT NULL,
+      id          TEXT NOT NULL,
+      kind        TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      budget      NUMERIC DEFAULT NULL,
+      order_index INTEGER DEFAULT NULL,
+      archived_at TEXT DEFAULT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_email, id)
+    );
+  `);
+  for (const kind of LIST_KINDS) {
+    await client.query(
+      `INSERT INTO shopping_lists (user_email, id, kind, name, order_index)
+       SELECT DISTINCT user_email, $1::text, $2::text, $3::text, $4::int FROM shopping_items WHERE list_type = $2::text
+       ON CONFLICT (user_email, id) DO NOTHING`,
+      [defaultListId(kind), kind, DEFAULT_LIST_NAME[kind], kind === "mercado" ? 0 : 1]
+    );
+  }
+  await client.query("UPDATE shopping_items SET list_id = 'default-' || list_type WHERE list_id IS NULL");
+  await client.query("CREATE INDEX IF NOT EXISTS shopping_items_user_listid_idx ON shopping_items (user_email, list_id)");
+}
+
+/* "5 kg" no texto livre vira quantidade e unidade; o resto fica como esta. */
+async function backfillShoppingQty(client) {
+  const { rows } = await client.query("SELECT user_email, id, quantity FROM shopping_items WHERE quantity IS NOT NULL AND qty IS NULL");
+  for (const r of rows) {
+    const p = parseQuantityText(r.quantity);
+    if (p) await client.query("UPDATE shopping_items SET qty = $3, unit = $4 WHERE user_email = $1 AND id = $2", [r.user_email, r.id, p.qty, p.unit]);
+  }
 }
 
 async function runOnce(client, id, fn) {
@@ -762,6 +814,7 @@ export async function deleteUserData(email) {
     }
     await client.query("DELETE FROM installment_skips WHERE user_email = $1", [u]);
     await client.query("DELETE FROM payment_methods WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM shopping_lists WHERE user_email = $1", [u]);
     await client.query("DELETE FROM pairing_codes WHERE lower(email) = $1", [u]);
     await client.query("DELETE FROM users WHERE email = $1", [u]);
     await client.query("COMMIT");
@@ -1123,26 +1176,271 @@ export function replaceWishlist(email, items) {
   });
 }
 
+/* ---------- listas de compras ---------- */
+
+const SHOP_ITEM_COLUMNS = `id, list_id AS "listId", list_type AS "kind", title, value, note, done_at AS "doneAt",
+            order_index AS "order", quantity, qty, unit, brand, size_value AS "sizeValue", size_unit AS "sizeUnit",
+            in_cart_at AS "inCartAt", shelf_price AS "shelfPrice", added_by AS "addedBy"`;
+
+const numOrNull = (v) => (v == null ? null : Number(v));
+const shopRow = (r) => ({
+  ...r,
+  value: Number(r.value),
+  qty: numOrNull(r.qty),
+  sizeValue: numOrNull(r.sizeValue),
+  shelfPrice: numOrNull(r.shelfPrice),
+});
+
+/* As duas listas padrao existem sempre: a rota antiga e o app antigo gravam
+   nelas, e a tela nova mostra "Mercado" e "Farmacia" desde o primeiro uso. */
+async function ensureDefaultLists(q, u) {
+  for (const kind of LIST_KINDS) {
+    await q.query(
+      `INSERT INTO shopping_lists (user_email, id, kind, name, order_index)
+       VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_email, id) DO NOTHING`,
+      [u, defaultListId(kind), kind, DEFAULT_LIST_NAME[kind], kind === "mercado" ? 0 : 1]
+    );
+  }
+}
+
+/* App antigo: le so a lista padrao do tipo. */
 export async function getShoppingList(email, listType) {
   const { rows } = await pool.query(
     `SELECT id, title, value, note, done_at AS "doneAt", order_index AS "order", quantity
      FROM shopping_items
-     WHERE user_email = $1 AND list_type = $2
+     WHERE user_email = $1 AND list_type = $2 AND (list_id IS NULL OR list_id = $3)
      ORDER BY (done_at IS NULL) DESC, order_index NULLS LAST, title`,
-    [normalizeEmail(email), listType]
+    [normalizeEmail(email), listType, defaultListId(listType)]
   );
   return rows.map((r) => ({ ...r, value: Number(r.value) }));
 }
 
+/* App antigo: substitui SO a lista padrao do tipo — sem o filtro de list_id,
+   salvar "Mercado" num celular desatualizado apagaria a lista "Churrasco".
+   Os campos que o app antigo nao conhece (quantidade numerica, marca, carrinho,
+   etiqueta) sao preservados pelo id. */
 export function replaceShoppingList(email, listType, items) {
-  return replaceOwned(email, "DELETE FROM shopping_items WHERE user_email = $1 AND list_type = $2", [listType], async (client, u) => {
+  const listId = defaultListId(listType);
+  return inTransaction(async (client) => {
+    const u = normalizeEmail(email);
+    await ensureDefaultLists(client, u);
+    const { rows: before } = await client.query(
+      `SELECT id, qty, unit, brand, size_value, size_unit, in_cart_at, shelf_price, added_by
+       FROM shopping_items WHERE user_email = $1 AND list_type = $2 AND (list_id IS NULL OR list_id = $3)`,
+      [u, listType, listId]
+    );
+    const kept = new Map(before.map((r) => [r.id, r]));
+    await client.query(
+      "DELETE FROM shopping_items WHERE user_email = $1 AND list_type = $2 AND (list_id IS NULL OR list_id = $3)",
+      [u, listType, listId]
+    );
     for (const it of items) {
+      const k = kept.get(it.id) || {};
+      const quantity = optionalText(it.quantity);
+      const parsed = k.qty == null && quantity ? parseQuantityText(quantity) : null;
       await client.query(
-        "INSERT INTO shopping_items (user_email, id, list_type, title, value, note, done_at, order_index, quantity) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-        [u, it.id, listType, cut(it.title, T.title), Number(it.value) || 0, cut(it.note, T.note), it.doneAt || null, it.order ?? null, optionalText(it.quantity)]
+        `INSERT INTO shopping_items (user_email, id, list_type, list_id, title, value, note, done_at, order_index, quantity,
+                                     qty, unit, brand, size_value, size_unit, in_cart_at, shelf_price, added_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+         ON CONFLICT (user_email, id) DO NOTHING`,
+        [u, it.id, listType, listId, cut(it.title, T.title), Number(it.value) || 0, cut(it.note, T.note), it.doneAt || null,
+          it.order ?? null, quantity, parsed ? parsed.qty : k.qty ?? null, parsed ? parsed.unit : k.unit ?? null,
+          k.brand ?? null, k.size_value ?? null, k.size_unit ?? null, k.in_cart_at ?? null, k.shelf_price ?? null,
+          k.added_by ?? u]
       );
     }
   });
+}
+
+export async function getShoppingLists(email) {
+  const u = normalizeEmail(email);
+  await ensureDefaultLists(pool, u);
+  const { rows } = await pool.query(
+    `SELECT id, kind, name, budget, order_index AS "order", archived_at AS "archivedAt"
+     FROM shopping_lists WHERE user_email = $1
+     ORDER BY kind, order_index NULLS LAST, created_at, name`,
+    [u]
+  );
+  return rows.map((r) => ({ ...r, budget: numOrNull(r.budget) }));
+}
+
+export async function getShoppingItems(email) {
+  const u = normalizeEmail(email);
+  const { rows } = await pool.query(
+    `SELECT ${SHOP_ITEM_COLUMNS} FROM shopping_items WHERE user_email = $1
+     ORDER BY (done_at IS NULL) DESC, order_index NULLS LAST, title`,
+    [u]
+  );
+  return rows.map(shopRow);
+}
+
+export async function createShoppingList(email, l) {
+  const { rowCount } = await pool.query(
+    `INSERT INTO shopping_lists (user_email, id, kind, name, budget, order_index)
+     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_email, id) DO NOTHING`,
+    [normalizeEmail(email), l.id, l.kind, cut(l.name, T.short), l.budget ?? null, l.order ?? null]
+  );
+  return rowCount > 0;
+}
+
+async function listOf(q, u, id) {
+  const { rows } = await q.query("SELECT id, kind, archived_at FROM shopping_lists WHERE user_email = $1 AND id = $2", [u, id]);
+  return rows[0] || null;
+}
+
+/* PATCH de lista: so os campos enviados mudam. */
+export async function updateShoppingList(email, id, patch) {
+  const u = normalizeEmail(email);
+  const sets = [];
+  const vals = [u, id];
+  const add = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
+  if ("name" in patch) add("name", cut(patch.name, T.short));
+  if ("budget" in patch) add("budget", patch.budget);
+  if ("order" in patch) add("order_index", patch.order);
+  if ("archived" in patch) add("archived_at", patch.archived ? new Date().toISOString().slice(0, 10) : null);
+  if (sets.length === 0) {
+    if (!(await listOf(pool, u, id))) throw new NotFoundError("Lista não encontrada.");
+    return;
+  }
+  const { rowCount } = await pool.query(`UPDATE shopping_lists SET ${sets.join(", ")} WHERE user_email = $1 AND id = $2`, vals);
+  if (rowCount === 0) throw new NotFoundError("Lista não encontrada.");
+}
+
+/* Item novo numa lista nomeada. Mesmo idioma das outras criacoes: id do
+   cliente e ON CONFLICT DO NOTHING (reenviar nao duplica). */
+export async function createListItem(email, it) {
+  const u = normalizeEmail(email);
+  const list = await listOf(pool, u, it.listId);
+  if (!list) throw new NotFoundError("Lista não encontrada.");
+  const { rowCount } = await pool.query(
+    `INSERT INTO shopping_items (user_email, id, list_type, list_id, title, value, note, qty, unit, brand, size_value, size_unit,
+                                 shelf_price, order_index, added_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $1)
+     ON CONFLICT (user_email, id) DO NOTHING`,
+    [u, it.id, list.kind, list.id, cut(it.title, T.title), it.value ?? 0, cut(it.note, T.note), it.qty ?? null,
+      it.qty != null ? it.unit || "un" : null, it.brand ?? null, it.sizeValue ?? null, it.sizeValue != null ? it.sizeUnit : null,
+      it.shelfPrice ?? null, it.order ?? null]
+  );
+  return rowCount > 0;
+}
+
+const ITEM_PATCH_COLUMNS = {
+  title: "title", value: "value", note: "note", qty: "qty", unit: "unit", brand: "brand",
+  sizeValue: "size_value", sizeUnit: "size_unit", shelfPrice: "shelf_price", order: "order_index",
+};
+
+/* PATCH de item. `inCart` e `done` sao booleanos: a data e do servidor (ou a
+   enviada em `date`, para marcar comprado num mes passado). */
+export async function updateListItem(email, id, patch) {
+  const u = normalizeEmail(email);
+  const sets = [];
+  const vals = [u, id];
+  const add = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
+  for (const [k, col] of Object.entries(ITEM_PATCH_COLUMNS)) {
+    if (!(k in patch)) continue;
+    let v = patch[k];
+    if (k === "title") v = cut(v, T.title);
+    if (k === "note") v = cut(v, T.note);
+    if (k === "value") v = v ?? 0;
+    add(col, v);
+  }
+  const day = optionalDate(patch.date) || new Date().toISOString().slice(0, 10);
+  if ("inCart" in patch) add("in_cart_at", patch.inCart ? day : null);
+  if ("done" in patch) {
+    add("done_at", patch.done ? day : null);
+    if (patch.done) sets.push("in_cart_at = NULL");
+  }
+  if (sets.length === 0) return;
+  const { rowCount } = await pool.query(`UPDATE shopping_items SET ${sets.join(", ")} WHERE user_email = $1 AND id = $2`, vals);
+  if (rowCount === 0) throw new NotFoundError("Item não encontrado.");
+}
+
+export async function deleteListItem(email, id) {
+  const { rowCount } = await pool.query("DELETE FROM shopping_items WHERE user_email = $1 AND id = $2", [normalizeEmail(email), id]);
+  return rowCount > 0;
+}
+
+/* Move itens para outra lista. Devolve de onde cada um saiu: e com isso que o
+   "Desfazer" do app manda cada item de volta. */
+async function moveItemsIn(client, u, ids, toListId) {
+  const target = await listOf(client, u, toListId);
+  if (!target) throw new NotFoundError("Lista não encontrada.");
+  const { rows } = await client.query(
+    `SELECT id, list_id FROM shopping_items WHERE user_email = $1 AND id = ANY($2::text[])`,
+    [u, ids]
+  );
+  const moved = rows.filter((r) => r.list_id !== toListId).map((r) => ({ id: r.id, fromListId: r.list_id }));
+  if (moved.length) {
+    await client.query(
+      "UPDATE shopping_items SET list_id = $3, list_type = $4 WHERE user_email = $1 AND id = ANY($2::text[])",
+      [u, moved.map((m) => m.id), toListId, target.kind]
+    );
+  }
+  return moved;
+}
+
+export async function moveListItems(email, ids, toListId) {
+  const u = normalizeEmail(email);
+  return inTransaction((client) => moveItemsIn(client, u, ids, toListId));
+}
+
+/* Juntar: todos os itens de `fromId` vao para `intoId`, e a origem e
+   arquivada. A lista padrao nunca e arquivada (o app antigo grava nela). */
+export async function mergeShoppingLists(email, fromId, intoId) {
+  const u = normalizeEmail(email);
+  if (fromId === intoId) throw new ConflictError("Escolha outra lista para juntar.");
+  return inTransaction(async (client) => {
+    const from = await listOf(client, u, fromId);
+    if (!from) throw new NotFoundError("Lista não encontrada.");
+    const { rows } = await client.query("SELECT id FROM shopping_items WHERE user_email = $1 AND list_id = $2", [u, fromId]);
+    const moved = await moveItemsIn(client, u, rows.map((r) => r.id), intoId);
+    const archived = !fromId.startsWith("default-");
+    if (archived) {
+      await client.query("UPDATE shopping_lists SET archived_at = $3 WHERE user_email = $1 AND id = $2", [u, fromId, new Date().toISOString().slice(0, 10)]);
+    }
+    return { moved, archived };
+  });
+}
+
+/* Finalizar compra: os itens no carrinho viram comprados na data dada, e (se
+   pedido) o total vira UM gasto do mes. O total e calculado aqui (regra de
+   negocio), pela mesma conta que o app mostra. Reenviar com o mesmo expenseId
+   nao duplica o gasto; os itens ja marcados nao contam de novo. */
+export async function checkoutShoppingList(email, listId, opts) {
+  const u = normalizeEmail(email);
+  const list = await listOf(pool, u, listId);
+  if (!list) throw new NotFoundError("Lista não encontrada.");
+  const { rows } = await pool.query(
+    `SELECT ${SHOP_ITEM_COLUMNS} FROM shopping_items
+     WHERE user_email = $1 AND list_id = $2 AND in_cart_at IS NOT NULL AND done_at IS NULL`,
+    [u, listId]
+  );
+  const items = rows.map(shopRow);
+  const total = sumItems(items);
+
+  let expenseCreated = false;
+  if (opts.createExpense && items.length > 0) {
+    const name = list.id.startsWith("default-") ? DEFAULT_LIST_NAME[list.kind] : null;
+    const { rows: named } = await pool.query("SELECT name FROM shopping_lists WHERE user_email = $1 AND id = $2", [u, listId]);
+    const label = opts.store || named[0]?.name || name || "Compras";
+    expenseCreated = await createExpenseItem(u, opts.month, {
+      id: opts.expenseId,
+      description: label,
+      category: opts.category || CHECKOUT_CATEGORY[list.kind],
+      value: total,
+      paymentMethod: opts.paymentMethod || null,
+      note: `${items.length} ${items.length === 1 ? "item" : "itens"} da lista`,
+    });
+  }
+
+  if (items.length > 0) {
+    await pool.query(
+      `UPDATE shopping_items SET done_at = $3, in_cart_at = NULL
+       WHERE user_email = $1 AND id = ANY($2::text[])`,
+      [u, items.map((i) => i.id), opts.date]
+    );
+  }
+  return { count: items.length, total, expenseCreated };
 }
 
 export async function getSerasaItems(email) {
@@ -1344,12 +1642,18 @@ export async function createWishItem(email, it) {
   return rowCount > 0;
 }
 
+/* Criacao antiga (assistente e app antigo): o item cai na lista padrao. */
 export async function createShoppingItem(email, listType, it) {
+  const u = normalizeEmail(email);
+  await ensureDefaultLists(pool, u);
+  const quantity = optionalText(it.quantity);
+  const parsed = quantity ? parseQuantityText(quantity) : null;
   const { rowCount } = await pool.query(
-    `INSERT INTO shopping_items (user_email, id, list_type, title, value, note, quantity)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO shopping_items (user_email, id, list_type, list_id, title, value, note, quantity, qty, unit, added_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $1)
      ON CONFLICT (user_email, id) DO NOTHING`,
-    [normalizeEmail(email), it.id, listType, cut(it.title, T.title), Number(it.value) || 0, cut(it.note, T.note), optionalText(it.quantity)]
+    [u, it.id, listType, defaultListId(listType), cut(it.title, T.title), Number(it.value) || 0, cut(it.note, T.note), quantity,
+      parsed ? parsed.qty : null, parsed ? parsed.unit : null]
   );
   return rowCount > 0;
 }

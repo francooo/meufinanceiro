@@ -404,3 +404,55 @@ test("calculadora: cartao e fechamento somam como saida; globais ignoram o mes",
   assert.equal(st.months, 1);
   assert.equal(selectionLabel(st), "2 itens · 1 cartão · 1 dívida");
 });
+
+import { budgetState, cartTotals, formatQty, formatSize, itemTotal, listsOfKind, unitPrice } from "../src/core/shopping.js";
+
+test("compras: total do carrinho, o que falta e item sem preço", () => {
+  const t = cartTotals([
+    { id: "a", qty: 2, unit: "un", shelfPrice: 5, inCartAt: "2025-03-01" },
+    { id: "b", qty: 1.2, unit: "kg", shelfPrice: 95.5, inCartAt: "2025-03-01" },
+    { id: "c", qty: 3, value: 4 },
+    { id: "d", title: "Sal" },
+    { id: "e", value: 50, doneAt: "2025-02-01" },
+  ]);
+  assert.deepEqual(t, { inCart: 105.5, inCartCount: 2, missingEstimate: 12, missingCount: 2, unpriced: 1, projected: 117.5 });
+  assert.equal(itemTotal({ qty: 3, unit: "pct", shelfPrice: 2.5 }), 7.5);
+});
+
+test("compras: orçamento avisa a partir de 90% e ao estourar", () => {
+  assert.equal(budgetState(100, null), null);
+  assert.equal(budgetState(179.99, 200), "ok");
+  assert.equal(budgetState(180, 200), "alerta");
+  assert.equal(budgetState(200, 200), "alerta");
+  assert.equal(budgetState(200.01, 200), "estourou");
+});
+
+test("compras: comparador por kg, L e unidade", () => {
+  assert.deepEqual(unitPrice(10, 500, "g"), { value: 20, per: "kg" });
+  assert.deepEqual(unitPrice(8, 1, "kg"), { value: 8, per: "kg" });
+  assert.deepEqual(unitPrice(4.5, 500, "g"), { value: 9, per: "kg" });
+  assert.deepEqual(unitPrice(9, 2, "l"), { value: 4.5, per: "L" });
+  assert.deepEqual(unitPrice(3, 350, "ml"), { value: 8.57, per: "L" });
+  assert.deepEqual(unitPrice(12, 6, "un"), { value: 2, per: "un" });
+  assert.equal(unitPrice(10, 0, "kg"), null);
+  assert.equal(unitPrice(null, 1, "kg"), null);
+});
+
+test("compras: quantidade e tamanho por extenso", () => {
+  assert.equal(formatQty(2, "un"), "2 un");
+  assert.equal(formatQty(1.5, "kg"), "1,5 kg");
+  assert.equal(formatQty(2, "l"), "2 L");
+  assert.equal(formatQty(null, null, "pacote grande"), "pacote grande");
+  assert.equal(formatQty(null, null), "");
+  assert.equal(formatSize(500, "g"), "500 g");
+});
+
+test("compras: seletor mostra a padrão primeiro e esconde arquivadas", () => {
+  const lists = [
+    { id: "l-2", kind: "mercado", name: "Churrasco" },
+    { id: "default-mercado", kind: "mercado", name: "Mercado" },
+    { id: "l-3", kind: "mercado", name: "Antiga", archivedAt: "2025-01-01" },
+    { id: "default-farmacia", kind: "farmacia", name: "Farmácia" },
+  ];
+  assert.deepEqual(listsOfKind(lists, "mercado").map((l) => l.id), ["default-mercado", "l-2"]);
+});

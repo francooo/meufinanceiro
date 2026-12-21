@@ -29,6 +29,7 @@ import SerasaTab from "./SerasaTab";
 import CartoesTab from "./CartoesTab";
 import FechamentoTab from "./FechamentoTab";
 import ChecklistTab from "./ChecklistTab";
+import ShoppingTab from "./ShoppingTab";
 import ParceladosTab from "./ParceladosTab";
 import SettingsTab from "./SettingsTab";
 import CardModal, { BalanceModal } from "../modals/CardModal";
@@ -41,6 +42,8 @@ import AssistantSheet from "../modals/AssistantSheet";
 import { AssistantFab, ASSISTANT_FAB_SPACE } from "../ui/AssistantFab";
 import { useAssistantChat } from "../hooks/useAssistantChat";
 import { useAutoUpdate } from "../hooks/useAutoUpdate";
+import { useShopping } from "../hooks/useShopping";
+import { defaultListId, itemTotal } from "../core/shopping";
 
 export default function HomeScreen({ email, onSignOut }) {
   const [months, setMonths] = useState([]);
@@ -63,7 +66,6 @@ export default function HomeScreen({ email, onSignOut }) {
   const [cardClosings, setCardClosings] = useState([]);
   const [closingModal, setClosingModal] = useState(null);   // {item} | null
   const [wishlist, setWishlist] = useState([]);
-  const [shopping, setShopping] = useState({ mercado: [], farmacia: [] });
   const [listModal, setListModal] = useState(null);   // {kind, item} | null
   /* Selecao e estado de UI puro: nunca entra nos objetos de dado, senao cada
      toque de caixinha faria um PUT da colecao inteira. */
@@ -109,6 +111,10 @@ export default function HomeScreen({ email, onSignOut }) {
      carregamento assincrono precisam saber qual mes esta na tela sem virarem
      dependencia do efeito — e para descartar resposta de um mes ja trocado. */
   const { status: saveStatus, track } = useSaveStatus();
+  /* Mercado e Farmácia: várias listas, escrita por item (sem autosave de
+     coleção). O estado vive no hook; a aba e a calculadora leem daqui. */
+  const shopping = useShopping({ track });
+  const shoppingLoad = shopping.load;
 
   const monthRef = useRef(month);
   monthRef.current = month;
@@ -152,38 +158,34 @@ export default function HomeScreen({ email, onSignOut }) {
   /* Colecoes globais, tudo-ou-nada. Antes cada uma tinha `.catch(() => [])`:
      uma falha isolada virava [] e o autosave apagava a colecao no servidor. */
   const loadGlobals = useCallback(async () => {
-    const [methods, cats, ser, crd, w, mer, far] = await Promise.all([
+    const [methods, cats, ser, crd, w] = await Promise.all([
       store.loadPaymentMethods(),
       store.loadCategories(),
       store.loadSerasa(),
       store.loadCards(),
       store.loadWishlist(),
-      store.loadShoppingList("mercado"),
-      store.loadShoppingList("farmacia"),
+      shoppingLoad(),
     ]);
     setSavedMethods(methods);
     setSavedCategories(cats);
     setSerasa(ser);
     setCards(crd);
     setWishlist(w);
-    setShopping({ mercado: mer, farmacia: far });
     globalsSyncedRef.current = true;
     setGlobalsSynced(true);
     setOffline(false);
-  }, []);
+  }, [shoppingLoad]);
 
   useEffect(() => {
     (async () => {
       /* 1) Cache: se o aparelho ja tem dados, a tela aparece na hora. */
-      const [cMonths, cMethods, cCats, cSer, cCards, cWish, cMer, cFar] = await Promise.all([
+      const [cMonths, cMethods, cCats, cSer, cCards, cWish] = await Promise.all([
         readCache("months"),
         readCache("paymentMethods"),
         readCache("categories"),
         readCache("serasa"),
         readCache("cards"),
         readCache("wishlist"),
-        readCache("shopping-mercado"),
-        readCache("shopping-farmacia"),
       ]);
       const cachedInitial = Array.isArray(cMonths) && cMonths.length > 0 ? cMonths[cMonths.length - 1] : null;
       if (cachedInitial) {
@@ -197,7 +199,7 @@ export default function HomeScreen({ email, onSignOut }) {
           if (Array.isArray(cSer)) setSerasa(cSer);
           if (Array.isArray(cCards)) setCards(cCards);
           if (Array.isArray(cWish)) setWishlist(cWish);
-          setShopping({ mercado: Array.isArray(cMer) ? cMer : [], farmacia: Array.isArray(cFar) ? cFar : [] });
+          await shopping.hydrateFromCache();
         }
         setLoading(false);
       }
@@ -411,7 +413,7 @@ export default function HomeScreen({ email, onSignOut }) {
       card: setCards,
       closing: setCardClosings,
       wish: setWishlist,
-    })[mode] || ((fn) => setShopping((prev) => ({ ...prev, [mode]: fn(prev[mode]) })));
+    })[mode];
 
   /* Cartoes tambem e colecao GLOBAL, com endpoint proprio. */
   const flushCards = useDebouncedSave(
@@ -437,17 +439,8 @@ export default function HomeScreen({ email, onSignOut }) {
     (snap) => track(store.saveWishlist(snap)),
     { enabled: globalsReady }
   );
-  /* Uma lista muda, as duas sao gravadas — igual a web, que tem um efeito so
-     para shoppingLists. Sao dois PUTs, mas o debounce ja os agrupa. */
-  const flushShopping = useDebouncedSave(
-    shopping,
-    (snap) =>
-      Promise.all([
-        track(store.saveShoppingList("mercado", snap.mercado)),
-        track(store.saveShoppingList("farmacia", snap.farmacia)),
-      ]),
-    { enabled: globalsReady }
-  );
+  /* Mercado e Farmácia nao tem autosave: cada toque ja e uma chamada por item
+     (hooks/useShopping.js). */
 
   /* O cache acompanha o estado ja sincronizado, para refletir as edicoes feitas
      online na proxima abertura. Gravado so depois da rede: nunca um cache
@@ -462,9 +455,7 @@ export default function HomeScreen({ email, onSignOut }) {
     writeCache("serasa", serasa);
     writeCache("cards", cards);
     writeCache("wishlist", wishlist);
-    writeCache("shopping-mercado", shopping.mercado);
-    writeCache("shopping-farmacia", shopping.farmacia);
-  }, [globalsReady, serasa, cards, wishlist, shopping]);
+  }, [globalsReady, serasa, cards, wishlist]);
 
   /* Editar so com tudo sincronizado. Offline (ou no segundo entre o cache e a
      rede), o toque avisa em vez de abrir o modal: a edicao nao teria como ser
@@ -480,7 +471,6 @@ export default function HomeScreen({ email, onSignOut }) {
       flushSerasa(),
       flushCards(),
       flushWishlist(),
-      flushShopping(),
     ]);
   useAutoUpdate(flushAll);
   const guard = (fn) => (...args) => {
@@ -496,13 +486,9 @@ export default function HomeScreen({ email, onSignOut }) {
     return fn(...args);
   };
 
-  /* kind: "wish" | "mercado" | "farmacia" */
-  const listSetter = (kind) =>
-    kind === "wish"
-      ? setWishlist
-      : (fn) => setShopping((prev) => ({ ...prev, [kind]: fn(prev[kind]) }));
-
-  const listItems = (kind) => (kind === "wish" ? wishlist : shopping[kind]);
+  /* So Desejos passa por aqui; Mercado e Farmacia sao o ShoppingTab. */
+  const listSetter = () => setWishlist;
+  const listItems = () => wishlist;
 
   const saveListItem = (data, id) => {
     listSetter(listModal.kind)((prev) =>
@@ -520,7 +506,6 @@ export default function HomeScreen({ email, onSignOut }) {
     listSetter(kind)((prev) => prev.map((i) => (i.id === id ? { ...i, doneAt: i.doneAt ? null : doneAt } : i)));
   };
 
-  const clearListDone = (kind) => listSetter(kind)((prev) => prev.filter((i) => !i.doneAt));
 
   const saveCard = (data, id) => {
     setCards((prev) =>
@@ -598,8 +583,15 @@ export default function HomeScreen({ email, onSignOut }) {
     if (kind === "expense" || kind === "income") {
       setterFor(kind)((prev) => [...prev, buildNewEntry(kind, data, uid())]);
       if (kind === "expense") registerTypedMethod(data.paymentMethod);
+    } else if (kind === "wish") {
+      setWishlist((prev) => [...prev, { id: uid(), ...data, doneAt: null }]);
     } else {
-      listSetter(kind)((prev) => [...prev, { id: uid(), ...data, doneAt: null }]);
+      /* Mercado/Farmacia: vai para a lista padrao do tipo, por item. A falha
+         vira Alert e recarga no useShopping. */
+      const { quantity, ...rest } = data;
+      shopping
+        .createItem(defaultListId(kind), { id: uid(), ...rest })
+        .catch((err) => console.warn("assistente/compras:", err?.message));
     }
     return true;
   };
@@ -779,6 +771,10 @@ export default function HomeScreen({ email, onSignOut }) {
   );
   const unregistered = useMemo(() => unregisteredMethodSpend(cards, spent), [cards, spent]);
 
+  /* Item de compra entra na calculadora pelo total (preco x quantidade). */
+  const shopItemsOf = (kind) =>
+    shopping.shop.items.filter((i) => i.kind === kind).map((i) => ({ id: i.id, value: itemTotal(i) }));
+
   /* Colecoes que a calculadora le. Cartao soma o gasto dele no mes aberto;
      parcela de Parcelados e a propria linha de gasto (bucket "expense"). */
   const selBuckets = useMemo(
@@ -788,11 +784,12 @@ export default function HomeScreen({ email, onSignOut }) {
       closing: cardClosings,
       card: cardsWithUsage.map((c) => ({ id: c.id, value: c.spent })),
       wish: wishlist,
-      mercado: shopping.mercado,
-      farmacia: shopping.farmacia,
+      mercado: shopItemsOf("mercado"),
+      farmacia: shopItemsOf("farmacia"),
       serasa,
     }),
-    [expenses, incomes, cardClosings, cardsWithUsage, wishlist, shopping, serasa]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [expenses, incomes, cardClosings, cardsWithUsage, wishlist, shopping.shop.items, serasa]
   );
 
   const stats = useMemo(
@@ -893,6 +890,36 @@ export default function HomeScreen({ email, onSignOut }) {
     }, 5000);
   };
 
+  /* "Finalizar compra" com gasto cria o gasto NO SERVIDOR. O mes na tela e
+     gravado por substituicao total (autosave), entao: grava o pendente antes,
+     e recarrega o mes depois — senao o proximo autosave apagaria o gasto novo.
+     Se a recarga falhar, o mes fica so leitura (nao sincronizado) ate a pessoa
+     puxar a tela: editar sobre o retrato antigo perderia o gasto. */
+  const checkoutShopping = async (listId, body) => {
+    if (body.createExpense) await flushSave();
+    const out = await shopping.checkout(listId, body);
+    if (body.createExpense) {
+      dropMonths([body.month]);
+      try {
+        await loadMonth(monthRef.current);
+      } catch (err) {
+        syncedMonthRef.current = null;
+        setSyncedMonth(null);
+        setOffline(true);
+        Alert.alert("Compra finalizada", "O gasto foi lançado, mas o mês não recarregou. Puxe a tela para baixo para atualizar.");
+      }
+    }
+    return out;
+  };
+
+  /* Aviso com "Desfazer" para mover/juntar/arquivar listas; undo nulo = so o aviso. */
+  const showUndo = (message, undo) => {
+    clearTimeout(toastTimer.current);
+    setHighlightId(null);
+    setToast({ message, undo });
+    toastTimer.current = setTimeout(() => setToast(null), 6000);
+  };
+
   const closingSuggestions = useMemo(
     () => [...new Set([...cards.map((c) => c.paymentMethod), ...cardClosings.map((c) => c.cardName)].filter(Boolean))],
     [cards, cardClosings]
@@ -904,7 +931,6 @@ export default function HomeScreen({ email, onSignOut }) {
     flushCards();
     flushClosings();
     flushWishlist();
-    flushShopping();
     onSignOut();
   };
 
@@ -1028,6 +1054,20 @@ export default function HomeScreen({ email, onSignOut }) {
       onCreateMethod={createPaymentMethod}
       onUpdateMethod={updatePaymentMethod}
     />
+  ) : tab === "mercado" || tab === "farmacia" ? (
+    <ShoppingTab
+      key={tab}
+      kind={tab}
+      {...selProps(tab)}
+      shop={shopping.shop}
+      actions={shopping}
+      month={month}
+      paymentMethods={allPaymentMethods(extraPaymentMethods)}
+      guard={guard}
+      editable={editable}
+      showUndo={showUndo}
+      onCheckout={checkoutShopping}
+    />
   ) : (
     <ChecklistTab
       key={tab}
@@ -1040,7 +1080,6 @@ export default function HomeScreen({ email, onSignOut }) {
       onDelete={guard((i) => setConfirming({ mode: kindOf(tab), item: i }))}
       onToggleDone={guard((i) => toggleListDone(kindOf(tab), i.id))}
       /* Só Mercado tem "Limpar", como na web — Farmácia não recebe o handler. */
-      onClearDone={tab === "mercado" ? guard(() => clearListDone("mercado")) : undefined}
       onReorder={editable ? (ids) => reorderList(kindOf(tab), ids) : undefined}
       onDragChange={setDragging}
     />
@@ -1123,7 +1162,7 @@ export default function HomeScreen({ email, onSignOut }) {
         {toast ? (
           <Toast
             message={toast.message}
-            actionLabel="Desfazer"
+            actionLabel={toast.undo ? "Desfazer" : undefined}
             onAction={() => {
               toast.undo();
               dismissToast();
