@@ -4,7 +4,7 @@ import {
   ArrowUpRight, ArrowDownRight, Landmark, HandCoins, Smartphone,
   DollarSign, LogOut, Calculator, Home, FileText, CreditCard,
   Eye, EyeOff, ChevronLeft, ChevronRight, Menu, Settings, BarChart3, CheckSquare, CheckCircle2,
-  Moon, Sun, User, ShieldAlert, Wallet, ReceiptText, Sparkles,
+  Moon, Sun, User, ShieldAlert, Wallet, ReceiptText, Sparkles, ShoppingCart, Heart,
 } from "lucide-react";
 import {
   CATS, catMeta, PAYMENT_METHODS, PAYMENT_METHOD_FALLBACK, allPaymentMethods,
@@ -55,7 +55,10 @@ const SECTIONS = [
   { id: "lancamentos", label: "Lançamentos", icon: FileText, tabs: [["gastos", "Gastos"], ["ganhos", "Ganhos"], ["parcelados", "Parcelados"]] },
   { id: "cartoes", label: "Cartões", icon: CreditCard, tabs: [["cartoes", "Saldos"], ["fechamento", "Fechamentos"]] },
   { id: "dividas", label: "Dívidas", icon: BarChart3, tabs: [["serasa", "Dívidas"]] },
-  { id: "listas", label: "Listas", icon: CheckSquare, tabs: [["desejos", "Desejos"], ["mercado", "Mercado"], ["farmacia", "Farmácia"]] },
+  /* Mercado e Farmácia são um módulo próprio (listas, Modo Mercado, compra que
+     vira gasto), fora de Listas. */
+  { id: "mercado", label: "Mercado", icon: ShoppingCart, tabs: [["mercado", "Mercado"], ["farmacia", "Farmácia"]] },
+  { id: "listas", label: "Desejos", icon: Heart, tabs: [["desejos", "Desejos"]] },
 ];
 const SETTINGS_SECTION = { id: "config", label: "Configurações", icon: Settings, tabs: [["config", "Configurações"]] };
 const sectionOfTab = (t) =>
@@ -329,7 +332,7 @@ export default function App() {
   // Estrutura da web (menu lateral + barra superior).
   const [email, setEmail] = useState("");
   const [menuOpen, setMenuOpen] = useState(false); // gaveta do menu abaixo de lg
-  // Última sub-aba visitada em cada seção: voltar para "Listas" reabre Mercado,
+  // Última sub-aba visitada em cada seção: voltar para "Mercado" reabre Farmácia,
   // se foi lá que a pessoa estava.
   const lastTabBySection = useRef({});
   const [hideValues, setHideValues] = useState(() => {
