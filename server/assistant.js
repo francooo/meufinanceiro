@@ -3,6 +3,7 @@
  *   POST /api/assistant/chat        { messages, month, today } → { reply, proposal? }
  *   POST /api/assistant/transcribe  multipart "audio" (m4a)    → { text }
  *   POST /api/shopping/parse        { text }                   → { items }
+ *   POST /api/receipts/read         multipart "photos" (até 3)  → { receipt }
  *
  * A chave da Groq (GROQ_API_KEY) vive só aqui, nas variáveis da Vercel. Ela
  * nunca vai para o app: tudo que o Expo embute no APK é legível.
@@ -14,6 +15,8 @@
  *   GROQ_API_KEY      obrigatória
  *   GROQ_CHAT_MODEL   opcional (modelo com tool calling; padrão abaixo)
  *   GROQ_STT_MODEL    opcional (padrão whisper-large-v3-turbo)
+ *   GROQ_VISION_MODEL opcional (leitura da nota; padrão qwen/qwen3.8-27b, em
+ *                     "Preview" na Groq — trocar aqui não exige atualizar o app)
  */
 import multer from "multer";
 import { getData, getMonths, getCategories, getPaymentMethods, hitRateLimit } from "./db.js";
@@ -22,12 +25,14 @@ import {
   rateLimitMessage, runChat, systemPrompt,
 } from "./assistant-core.js";
 import { PARSE_SYSTEM, PARSE_TOOL, parsedItemsFromMessage } from "./shopping-core.js";
+import { MAX_RECEIPT_IMAGES, RECEIPT_SYSTEM, extractJson, sanitizeReceipt } from "./receipt-core.js";
 
 const GROQ_URL = "https://api.groq.com/openai/v1";
 /* llama-3.3-70b-versatile foi desligado para contas free/dev em 16/08/2026.
    gpt-oss-120b é modelo de produção da Groq com tool calling. */
 const CHAT_MODEL = process.env.GROQ_CHAT_MODEL || "openai/gpt-oss-120b";
 const STT_MODEL = process.env.GROQ_STT_MODEL || "whisper-large-v3-turbo";
+const VISION_MODEL = process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b";
 
 /* Plano gratuito da Groq: 8 mil tokens por minuto POR MODELO. Quando o
    principal estoura, a mesma pergunta vai para o reserva, que tem cota própria. */
@@ -96,6 +101,14 @@ const upload = multer({
   /* A Vercel corta corpos acima de ~4,5 MB antes de chegar aqui; o app grava
      em 64 kbps, o que dá vários minutos de fala dentro desse limite. */
   limits: { fileSize: 4 * 1024 * 1024, files: 1 },
+});
+
+/* Fotos da nota: o app/site comprime antes (alvo ~1 MB cada); a Vercel corta
+   o corpo inteiro acima de ~4,5 MB. Ficam só na memória desta chamada. */
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const imageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 4 * 1024 * 1024, files: MAX_RECEIPT_IMAGES },
 });
 
 /* O Whisper deduz o formato pela EXTENSÃO do nome. O celular manda m4a; o
@@ -231,6 +244,74 @@ export function registerAssistantRoutes(app, { requireAuth }) {
         res.json({ text: text.slice(0, 2000) });
       } catch (err) {
         send(res, err, "POST /api/assistant/transcribe");
+      }
+    });
+  });
+
+  /* Foto(s) da nota → proposta para conferência. Não grava nada, e a foto não
+     é guardada em lugar nenhum. Cota por dia e por mês: cada leitura custa. */
+  app.post("/api/receipts/read", requireAuth, async (req, res) => {
+    if (await overQuota("receipt-read-min", req.userEmail, 6, 60)) {
+      return res.status(429).json({ error: "Muitas leituras seguidas. Aguarde um minuto." });
+    }
+    if (await overQuota("receipt-read-day", req.userEmail, 30, 86400)) {
+      return res.status(429).json({ error: "Limite de leituras de nota de hoje atingido. Tente amanhã." });
+    }
+    if (await overQuota("receipt-read-month", req.userEmail, 300, 30 * 86400)) {
+      return res.status(429).json({ error: "Limite de leituras de nota do mês atingido." });
+    }
+
+    imageUpload.array("photos", MAX_RECEIPT_IMAGES)(req, res, async (uploadErr) => {
+      if (uploadErr) {
+        const tooBig = uploadErr.code === "LIMIT_FILE_SIZE";
+        const tooMany = uploadErr.code === "LIMIT_FILE_COUNT" || uploadErr.code === "LIMIT_UNEXPECTED_FILE";
+        return res.status(tooBig ? 413 : 400).json({
+          error: tooBig ? "Foto grande demais. Tente de novo." : tooMany ? `Envie no máximo ${MAX_RECEIPT_IMAGES} fotos da mesma nota.` : "Falha ao receber as fotos.",
+        });
+      }
+      const files = (req.files || []).filter((f) => f?.buffer?.length);
+      if (files.length === 0) return res.status(400).json({ error: "Nenhuma foto recebida." });
+      const bad = files.find((f) => !IMAGE_TYPES.has(String(f.mimetype).toLowerCase()));
+      if (bad) return res.status(400).json({ error: "Envie a foto em JPG, PNG ou WEBP." });
+
+      try {
+        const completion = await groq("/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: VISION_MODEL,
+            temperature: 0,
+            max_completion_tokens: 8000,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: RECEIPT_SYSTEM },
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: files.length > 1 ? `Leia esta nota fiscal (${files.length} fotos da mesma nota, em ordem).` : "Leia esta nota fiscal." },
+                  ...files.map((f) => ({
+                    type: "image_url",
+                    image_url: { url: `data:${String(f.mimetype).toLowerCase()};base64,${f.buffer.toString("base64")}` },
+                  })),
+                ],
+              },
+            ],
+          }),
+        });
+        const raw = extractJson(completion?.choices?.[0]?.message?.content);
+        const receipt = raw ? sanitizeReceipt(raw) : null;
+        /* Só contagens: nem conteúdo da nota nem e-mail vão para o log. */
+        console.info("receipt read", JSON.stringify({
+          model: VISION_MODEL, photos: files.length, bytes: files.reduce((s, f) => s + f.buffer.length, 0),
+          parsed: !!raw, items: receipt?.items.length ?? 0, matches: receipt?.check.matches ?? null,
+          usage: completion?.usage ? { in: completion.usage.prompt_tokens, out: completion.usage.completion_tokens } : null,
+        }));
+        if (!receipt || receipt.items.length === 0) {
+          return res.status(422).json({ error: "Não consegui ler os itens dessa foto. Tente com mais luz, a nota esticada e o texto inteiro no quadro." });
+        }
+        res.json({ receipt });
+      } catch (err) {
+        send(res, err, "POST /api/receipts/read");
       }
     });
   });

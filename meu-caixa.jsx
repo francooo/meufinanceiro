@@ -22,6 +22,8 @@ import Dividas from "./src/web/screens/Dividas.jsx";
 import { CartoesSaldos, CartoesFechamentos } from "./src/web/screens/Cartoes.jsx";
 import { Desejos } from "./src/web/screens/Listas.jsx";
 import Compras from "./src/web/screens/Compras.jsx";
+import Notas from "./src/web/screens/Notas.jsx";
+import Precos from "./src/web/screens/Precos.jsx";
 import { useShopping } from "./src/web/lib/useShopping.js";
 import { defaultListId, itemTotal } from "./src/web/lib/shopping.js";
 import Parcelados from "./src/web/screens/Parcelados.jsx";
@@ -57,7 +59,7 @@ const SECTIONS = [
   { id: "dividas", label: "Dívidas", icon: BarChart3, tabs: [["serasa", "Dívidas"]] },
   /* Mercado e Farmácia são um módulo próprio (listas, Modo Mercado, compra que
      vira gasto), fora de Listas. */
-  { id: "mercado", label: "Mercado", icon: ShoppingCart, tabs: [["mercado", "Mercado"], ["farmacia", "Farmácia"]] },
+  { id: "mercado", label: "Mercado", icon: ShoppingCart, tabs: [["mercado", "Mercado"], ["farmacia", "Farmácia"], ["notas", "Notas fiscais"], ["precos", "Preços"]] },
   { id: "listas", label: "Desejos", icon: Heart, tabs: [["desejos", "Desejos"]] },
 ];
 const SETTINGS_SECTION = { id: "config", label: "Configurações", icon: Settings, tabs: [["config", "Configurações"]] };
@@ -1037,18 +1039,27 @@ export default function App() {
      gravado por substituição total a cada mudança. Recarrega o mês em seguida,
      senão a próxima gravação apagaria o gasto novo. Sem conseguir recarregar,
      cai na tela de erro de carregamento (nada é gravado por cima). */
+  const reloadOpenMonth = async (changedMonth) => {
+    if (changedMonth !== month) return;
+    const data = await store.load(month);
+    if (data && Array.isArray(data.expenses)) {
+      setExpenses(data.expenses);
+      setIncomes(Array.isArray(data.incomes) ? data.incomes : []);
+    } else {
+      setLoadError(true);
+    }
+  };
   const checkoutShopping = async (listId, body) => {
     const out = await shopping.checkout(listId, body);
-    if (body.createExpense && body.month === month) {
-      const data = await store.load(month);
-      if (data && Array.isArray(data.expenses)) {
-        setExpenses(data.expenses);
-        setIncomes(Array.isArray(data.incomes) ? data.incomes : []);
-      } else {
-        setLoadError(true);
-      }
-    }
+    if (body.createExpense) await reloadOpenMonth(body.month);
     return out;
+  };
+  /* Nota fiscal salva ou desfeita: o gasto dela nasce/some NO SERVIDOR, no mês
+     da compra — mesmo cuidado do checkout. Os itens da lista marcados como
+     comprados também vêm do servidor. */
+  const receiptChanged = async ({ month: changedMonth, expense }) => {
+    if (expense) await reloadOpenMonth(changedMonth);
+    await shopping.load().catch((err) => showToast(`Falha ao recarregar as listas: ${err.message}`, null));
   };
   /* Confirmar da assistente: o mesmo caminho dos formulários, então o item
      entra no estado e o autosave grava como sempre. */
@@ -1327,6 +1338,18 @@ export default function App() {
                 {...selectionProps("wish")}
               />
             )}
+
+            {tab === "notas" && (
+              <Notas
+                month={month}
+                shopItems={shopping.shop.items}
+                paymentMethods={allPaymentMethods(extraPaymentMethods)}
+                showToast={showToast}
+                onChanged={receiptChanged}
+              />
+            )}
+
+            {tab === "precos" && <Precos />}
 
             {(tab === "mercado" || tab === "farmacia") && (
               <Compras

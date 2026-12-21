@@ -1,5 +1,6 @@
 import pg from "pg";
 import { randomUUID } from "node:crypto";
+import { CHECKOUT_CATEGORY as RECEIPT_CATEGORY } from "./shopping-core.js";
 import { LIST_KINDS, DEFAULT_LIST_NAME, CHECKOUT_CATEGORY, defaultListId, parseQuantityText, sumItems } from "./shopping-core.js";
 
 const { Pool } = pg;
@@ -297,6 +298,7 @@ export async function migrate() {
     await client.query("CREATE UNIQUE INDEX IF NOT EXISTS payment_methods_user_name_idx ON payment_methods (user_email, lower(name))");
     await runOnce(client, "payment_methods_v1", seedPaymentMethods);
     await migrateShoppingLists(client);
+    await migrateReceipts(client);
     await runOnce(client, "shopping_qty_v1", backfillShoppingQty);
 
     await client.query("COMMIT");
@@ -397,6 +399,50 @@ async function backfillShoppingQty(client) {
     const p = parseQuantityText(r.quantity);
     if (p) await client.query("UPDATE shopping_items SET qty = $3, unit = $4 WHERE user_email = $1 AND id = $2", [r.user_email, r.id, p.qty, p.unit]);
   }
+}
+
+/* Notas fiscais lidas por foto (fase 2). A foto não é guardada; só o que foi
+   conferido pela pessoa. O vínculo com o gasto fica em receipts.expense_id
+   (não numa coluna do gasto): o mês é regravado por substituição total pelos
+   apps, e uma coluna que eles não conhecem se perderia. */
+async function migrateReceipts(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS receipts (
+      user_email     TEXT NOT NULL,
+      id             TEXT NOT NULL,
+      store_name     TEXT NOT NULL,
+      cnpj           TEXT DEFAULT NULL,
+      issued_on      TEXT NOT NULL,
+      issued_time    TEXT DEFAULT NULL,
+      access_key     TEXT DEFAULT NULL,
+      discount       NUMERIC NOT NULL DEFAULT 0,
+      total          NUMERIC NOT NULL,
+      payment_method TEXT DEFAULT NULL,
+      kind           TEXT NOT NULL DEFAULT 'mercado',
+      expense_id     TEXT DEFAULT NULL,
+      source         TEXT NOT NULL DEFAULT 'foto',
+      created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_email, id)
+    );
+  `);
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS receipt_items (
+      user_email  TEXT NOT NULL,
+      receipt_id  TEXT NOT NULL,
+      idx         INTEGER NOT NULL,
+      description TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      norm_name   TEXT NOT NULL,
+      qty         NUMERIC NOT NULL DEFAULT 1,
+      unit        TEXT NOT NULL DEFAULT 'un',
+      unit_price  NUMERIC NOT NULL,
+      total       NUMERIC NOT NULL,
+      PRIMARY KEY (user_email, receipt_id, idx)
+    );
+  `);
+  await client.query("CREATE UNIQUE INDEX IF NOT EXISTS receipts_user_key_idx ON receipts (user_email, access_key) WHERE access_key IS NOT NULL");
+  await client.query("CREATE INDEX IF NOT EXISTS receipts_user_date_idx ON receipts (user_email, issued_on)");
+  await client.query("CREATE INDEX IF NOT EXISTS receipt_items_user_name_idx ON receipt_items (user_email, norm_name)");
 }
 
 async function runOnce(client, id, fn) {
@@ -815,6 +861,8 @@ export async function deleteUserData(email) {
     await client.query("DELETE FROM installment_skips WHERE user_email = $1", [u]);
     await client.query("DELETE FROM payment_methods WHERE user_email = $1", [u]);
     await client.query("DELETE FROM shopping_lists WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM receipt_items WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM receipts WHERE user_email = $1", [u]);
     await client.query("DELETE FROM pairing_codes WHERE lower(email) = $1", [u]);
     await client.query("DELETE FROM users WHERE email = $1", [u]);
     await client.query("COMMIT");
@@ -1656,4 +1704,134 @@ export async function createShoppingItem(email, listType, it) {
       parsed ? parsed.qty : null, parsed ? parsed.unit : null]
   );
   return rowCount > 0;
+}
+
+/* ---------- notas fiscais (fase 2) ---------- */
+
+/* Nota repetida: a mesma chave de acesso, ou (sem chave legível) a mesma loja,
+   data, hora e total. Leva o id da nota que já existe. */
+export class DuplicateReceiptError extends ConflictError {
+  constructor(receiptId) {
+    super("Esta nota já foi lançada.");
+    this.receiptId = receiptId;
+  }
+}
+
+/* `r` vem de receiptRows (já validado). Grava a nota e os itens numa
+   transação, marca como comprados os itens da lista escolhidos e, se pedido,
+   lança UM gasto no mês da compra. Repetir com o mesmo id não duplica nada:
+   a nota já existe e o gasto (id do cliente) também. */
+export async function createReceipt(email, id, r, opts) {
+  const u = normalizeEmail(email);
+  const month = r.date.slice(0, 7);
+  if (opts.createExpense && !(await monthExists(u, month))) {
+    throw new NotFoundError(`O mês ${month.slice(5)}/${month.slice(0, 4)} ainda não existe no app. Crie o mês ou corrija a data da nota.`);
+  }
+  const created = await inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rowCount: exists } = await client.query("SELECT 1 FROM receipts WHERE user_email = $1 AND id = $2", [u, id]);
+    if (exists) return false;
+    const { rows: dup } = await client.query(
+      `SELECT id FROM receipts
+       WHERE user_email = $1 AND (
+         ($2::text IS NOT NULL AND access_key = $2)
+         OR ($2::text IS NULL AND issued_on = $3 AND total = $4
+             AND issued_time IS NOT DISTINCT FROM $5
+             AND (cnpj = $6 OR ($6::text IS NULL AND lower(store_name) = lower($7))))
+       ) LIMIT 1`,
+      [u, r.accessKey, r.date, r.total, r.time, r.cnpj, r.storeName]
+    );
+    if (dup[0]) throw new DuplicateReceiptError(dup[0].id);
+    await client.query(
+      `INSERT INTO receipts (user_email, id, store_name, cnpj, issued_on, issued_time, access_key, discount, total, payment_method, kind, expense_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [u, id, r.storeName, r.cnpj, r.date, r.time, r.accessKey, r.discount, r.total, r.paymentMethod, r.kind,
+        opts.createExpense ? opts.expenseId : null]
+    );
+    for (const it of r.items) {
+      await client.query(
+        `INSERT INTO receipt_items (user_email, receipt_id, idx, description, name, norm_name, qty, unit, unit_price, total)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [u, id, it.idx, it.description, it.name, it.normName, it.qty, it.unit, it.unitPrice, it.total]
+      );
+    }
+    if (opts.markDoneIds?.length) {
+      await client.query(
+        `UPDATE shopping_items SET done_at = $3, in_cart_at = NULL
+         WHERE user_email = $1 AND id = ANY($2::text[]) AND done_at IS NULL`,
+        [u, opts.markDoneIds, r.date]
+      );
+    }
+    return true;
+  });
+
+  let expenseCreated = false;
+  if (opts.createExpense) {
+    expenseCreated = await createExpenseItem(u, month, {
+      id: opts.expenseId,
+      description: r.storeName,
+      category: opts.category || RECEIPT_CATEGORY[r.kind] || RECEIPT_CATEGORY.mercado,
+      value: r.total,
+      paymentMethod: opts.paymentMethod || null,
+      note: `Nota fiscal · ${r.items.length} ${r.items.length === 1 ? "item" : "itens"}`,
+    });
+  }
+  return { created, expenseCreated, month };
+}
+
+export async function getReceipts(email, month) {
+  const u = normalizeEmail(email);
+  const { rows } = await pool.query(
+    `SELECT id, store_name AS "storeName", cnpj, issued_on AS "date", issued_time AS "time", access_key AS "accessKey",
+            discount, total, payment_method AS "paymentMethod", kind, expense_id AS "expenseId"
+     FROM receipts WHERE user_email = $1 AND issued_on LIKE $2
+     ORDER BY issued_on DESC, issued_time DESC NULLS LAST, created_at DESC`,
+    [u, `${month}-%`]
+  );
+  if (!rows.length) return [];
+  const { rows: items } = await pool.query(
+    `SELECT receipt_id AS "receiptId", idx, description, name, qty, unit, unit_price AS "unitPrice", total
+     FROM receipt_items WHERE user_email = $1 AND receipt_id = ANY($2::text[]) ORDER BY receipt_id, idx`,
+    [u, rows.map((r) => r.id)]
+  );
+  const byReceipt = new Map();
+  for (const it of items) {
+    if (!byReceipt.has(it.receiptId)) byReceipt.set(it.receiptId, []);
+    byReceipt.get(it.receiptId).push({ ...it, qty: Number(it.qty), unitPrice: Number(it.unitPrice), total: Number(it.total) });
+  }
+  return rows.map((r) => ({ ...r, discount: Number(r.discount), total: Number(r.total), items: byReceipt.get(r.id) || [] }));
+}
+
+/* Desfazer: some a nota, os itens dela e o gasto que ela lançou. Os itens da
+   lista marcados como comprados continuam marcados. */
+export async function deleteReceipt(email, id) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows } = await client.query("SELECT expense_id, issued_on FROM receipts WHERE user_email = $1 AND id = $2", [u, id]);
+    if (!rows[0]) throw new NotFoundError("Nota não encontrada.");
+    await client.query("DELETE FROM receipt_items WHERE user_email = $1 AND receipt_id = $2", [u, id]);
+    await client.query("DELETE FROM receipts WHERE user_email = $1 AND id = $2", [u, id]);
+    let expenseDeleted = false;
+    if (rows[0].expense_id) {
+      const { rowCount } = await client.query("DELETE FROM expenses WHERE user_email = $1 AND id = $2", [u, rows[0].expense_id]);
+      expenseDeleted = rowCount > 0;
+    }
+    return { expenseDeleted, month: rows[0].issued_on.slice(0, 7) };
+  });
+}
+
+/* Linhas para o histórico de preços (agrupadas em receipt-core). `q` já vem
+   normalizado; vazio traz tudo (limitado). */
+export async function getPriceRows(email, q) {
+  const { rows } = await pool.query(
+    `SELECT ri.norm_name AS "normName", ri.name, ri.unit, ri.unit_price AS "unitPrice", r.store_name AS store, r.issued_on AS date
+     FROM receipt_items ri
+     JOIN receipts r ON r.user_email = ri.user_email AND r.id = ri.receipt_id
+     WHERE ri.user_email = $1 AND ($2 = '' OR ri.norm_name LIKE '%' || $2 || '%')
+     ORDER BY r.issued_on DESC
+     LIMIT 3000`,
+    [normalizeEmail(email), q]
+  );
+  return rows;
 }
