@@ -1,0 +1,132 @@
+# Gera o APK do app (mobile/) no GitHub Actions, sem gastar créditos de build
+# do Expo. Roda só à mão: Actions › "APK Android" › Run workflow.
+#
+# O APK sai assinado com a MESMA chave do app já instalado (a do Expo,
+# baixada com `eas credentials` e guardada nos secrets abaixo). Com outra
+# chave o Android não instala por cima.
+#
+# Secrets (Settings › Secrets and variables › Actions):
+#   ANDROID_KEYSTORE_BASE64   o arquivo .jks em base64
+#   ANDROID_KEYSTORE_PASSWORD senha do keystore
+#   ANDROID_KEY_ALIAS         alias da chave
+#   ANDROID_KEY_PASSWORD      senha da chave
+#
+# Atualizações remotas (eas update): o APK fica no canal escolhido e com a
+# runtime = "version" do mobile/app.json, então os `eas update --branch
+# preview` seguintes chegam nele como chegavam no APK do Expo.
+name: APK Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "versionCode (inteiro, MAIOR que o do APK instalado)"
+        required: true
+      channel:
+        description: "Canal das atualizações remotas"
+        required: true
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Conferir entradas e secrets
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::version_code precisa ser um inteiro positivo"; exit 1; }
+          for v in KS KS_PASS KEY_ALIAS KEY_PASS; do
+            [ -n "${!v}" ] || { echo "::error::Falta o secret da chave de assinatura ($v). Veja o topo deste arquivo."; exit 1; }
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Testes do app
+        run: npm test
+
+      - name: Canal e versionCode no app.json (só nesta execução)
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            cfg.expo.android.versionCode = Number(process.env.VERSION_CODE);
+            cfg.expo.updates = { ...cfg.expo.updates, requestHeaders: { "expo-channel-name": process.env.CHANNEL } };
+            fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2));
+            console.log(`versão ${cfg.expo.version} · versionCode ${cfg.expo.android.versionCode} · canal ${process.env.CHANNEL}`);
+          '
+
+      - name: Gerar o projeto Android
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Compilar o APK
+        working-directory: mobile/android
+        env:
+          NODE_ENV: production
+        run: ./gradlew assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+
+      # O Gradle assina o release com a chave de debug do template; aqui o APK
+      # é reassinado com a chave do app (o apksigner troca a assinatura).
+      - name: Assinar com a chave do app
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          KEYSTORE="$RUNNER_TEMP/app.jks"
+          echo "$KS" | base64 -d > "$KEYSTORE"
+          VERSION=$(node -p 'require("./app.json").expo.version')
+          OUT="$GITHUB_WORKSPACE/meu-financeiro-$VERSION-$VERSION_CODE.apk"
+          "$BT/apksigner" sign \
+            --ks "$KEYSTORE" --ks-pass env:KS_PASS \
+            --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS \
+            --out "$OUT" android/app/build/outputs/apk/release/app-release.apk
+          rm -f "$KEYSTORE"
+          # Confira este SHA-256 com o de `eas credentials` (Android › Keystore):
+          # se for diferente, o APK não instala por cima do atual.
+          "$BT/apksigner" verify --print-certs "$OUT" | grep -E "SHA-256|DN"
+          echo "APK_PATH=$OUT" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meu-financeiro-apk-${{ inputs.version_code }}
+          path: ${{ env.APK_PATH }}
+          retention-days: 30
+          if-no-files-found: error
