@@ -146,4 +146,28 @@ export const store = {
     form.append("audio", new File(uri));
     return request("/api/assistant/transcribe", { method: "POST", body: form });
   },
+
+  /* ---------- notas fiscais e preços (fases 2, 4 e 5) ---------- */
+  /* `uris` são as fotos já reduzidas (api/photo.js), até 3 da mesma nota.
+     Devolve a proposta lida pela IA; nada é gravado até saveReceipt. */
+  readReceipt: async (uris) => {
+    const form = new FormData();
+    for (const uri of uris) form.append("photos", new File(uri));
+    const { receipt } = await request("/api/receipts/read", { method: "POST", body: form });
+    return receipt;
+  },
+  /* 409 = nota já lançada (err.status). Com createExpense, o gasto é criado NO
+     SERVIDOR: quem chama recarrega o mês (ver receiptSaved no HomeScreen). */
+  saveReceipt: (body) => request("/api/receipts", { method: "POST", body }),
+  listReceipts: async (month) => (await request(`/api/receipts?month=${encodeURIComponent(month)}`)).receipts || [],
+  deleteReceipt: (id) => request(`/api/receipts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  prices: async (q) => (await request(`/api/prices?q=${encodeURIComponent(q || "")}`)).products || [],
+  inflation: () => request("/api/prices/inflation"),
+  receiptsSummary: (month) => request(`/api/receipts/summary?month=${encodeURIComponent(month)}`),
+  readTag: async (uri) => {
+    const form = new FormData();
+    form.append("photo", new File(uri));
+    const { tag } = await request("/api/prices/tag", { method: "POST", body: form });
+    return tag;
+  },
 };

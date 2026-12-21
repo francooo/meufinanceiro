@@ -3,10 +3,10 @@
    etiqueta; a barra de baixo mostra o total no carrinho, o que falta e o
    orçamento (âmbar a partir de 90%, vermelho ao estourar). "Finalizar compra"
    abre a CheckoutSheet. */
-import { useMemo, useState } from "react";
-import { Modal, ScrollView, Text, TextInput, View } from "react-native";
+import { useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Modal, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Check, ShoppingCart, X } from "lucide-react-native";
+import { Camera, Check, ShoppingCart, X } from "lucide-react-native";
 import { Touchable } from "../ui/Touchable";
 import { Button, IconButton, Meter } from "../ui/kit";
 import { STROKE } from "../ui/icons";
@@ -15,12 +15,37 @@ import { parseAmount } from "../core/amount";
 import { amountToInput, fmt } from "../core/format";
 import { budgetState, cartTotals, formatQty, formatSize, itemTotal } from "../core/shopping";
 import CheckoutSheet from "../modals/CheckoutSheet";
+import { store as api } from "../api/store";
+import { pickPhotos } from "../api/photo";
 
 /* Preço da etiqueta: o texto cru fica no estado e só vira número ao sair do
-   campo — converter a cada tecla impediria de digitar "5,". */
+   campo — converter a cada tecla impediria de digitar "5,".
+   A câmera lê a etiqueta pela IA (/api/prices/tag) e só PREENCHE o campo: o
+   valor vale quando a pessoa confirma (Concluir no teclado ou sair do campo). */
 function ShelfPrice({ item, onCommit }) {
   const { colors } = useTheme();
   const [text, setText] = useState(item.shelfPrice != null ? amountToInput(item.shelfPrice) : "");
+  const [reading, setReading] = useState(false);
+  const [readNote, setReadNote] = useState("");
+  const [readError, setReadError] = useState("");
+  const inputRef = useRef(null);
+  const readTag = async () => {
+    setReadError("");
+    setReadNote("");
+    try {
+      const [uri] = await pickPhotos({ source: "camera", max: 1, preset: "tag" });
+      if (!uri) return;
+      setReading(true);
+      const tag = await api.readTag(uri);
+      setText(amountToInput(tag.price));
+      setReadNote(`Lido da etiqueta${tag.name ? `: ${tag.name}` : ""}${tag.unit === "kg" ? " (preço por kg)" : ""}${tag.promo ? " · promoção" : ""}. Confira e toque em Concluir.`);
+      inputRef.current?.focus();
+    } catch (err) {
+      setReadError(err.message || "Falha ao ler a etiqueta.");
+    } finally {
+      setReading(false);
+    }
+  };
   const commit = () => {
     const raw = text.trim();
     const n = raw === "" ? null : parseAmount(raw);
@@ -30,9 +55,11 @@ function ShelfPrice({ item, onCommit }) {
   };
   const weighed = item.unit && item.unit !== "un" && item.unit !== "pct";
   return (
-    <View className="flex-row items-center gap-2 mt-2">
+    <View className="mt-2">
+    <View className="flex-row items-center gap-2">
       <Text className="font-brand text-[13px] text-muted">{weighed ? "Preço na balança" : "Preço da etiqueta"}</Text>
       <TextInput
+        ref={inputRef}
         value={text}
         onChangeText={setText}
         onBlur={commit}
@@ -45,6 +72,14 @@ function ShelfPrice({ item, onCommit }) {
         className="flex-1 h-11 rounded-[10px] border border-line bg-surface px-3 font-brand text-[17px] text-ink"
         style={NUM}
       />
+      {reading ? (
+        <ActivityIndicator color={colors.positive} style={{ width: 44 }} />
+      ) : (
+        <IconButton icon={Camera} label={`Fotografar a etiqueta de ${item.title}`} onPress={readTag} tone="ink" size={44} boxed />
+      )}
+    </View>
+    {readNote ? <Text className="font-brand text-[12px] text-muted mt-1">{readNote}</Text> : null}
+    {readError ? <Text className="font-brand text-[12px] text-coral mt-1">{readError}</Text> : null}
     </View>
   );
 }

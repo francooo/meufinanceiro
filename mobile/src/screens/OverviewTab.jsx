@@ -12,6 +12,7 @@ import { catMeta } from "../core/catalog";
 import { iconFor } from "../ui/icons";
 import { Button, EmptyState, IconBubble, LinkAction, Meter, PageHeader, Panel, SectionTitle } from "../ui/kit";
 import { NUM, useTheme } from "../ui/theme";
+import RaioXCard from "./RaioXCard";
 
 const BAR = { ok: ["#69cb98", "#b4ebc5"], warn: ["#D4A84B", "#e6c47a"], over: ["#C9785A", "#d99a80"] };
 
@@ -363,7 +364,7 @@ function WelcomeCard({ onNewIncome, onNewExpense }) {
   );
 }
 
-export default function OverviewTab({ expenses, incomes, wallet, onWalletChange, wallets, onEditItem, onGo, welcome, onNewIncome, onNewExpense }) {
+export default function OverviewTab({ expenses, incomes, wallet, onWalletChange, wallets, onEditItem, onGo, welcome, onNewIncome, onNewExpense, month, receiptsVersion, onOpenReceipts }) {
   const sobra = wallets[wallet].recebido - wallets[wallet].gasto;
   return (
     <View className="gap-3.5">
@@ -372,6 +373,7 @@ export default function OverviewTab({ expenses, incomes, wallet, onWalletChange,
       <SobraCard wallet={wallet} onWalletChange={onWalletChange} wallets={wallets} />
       <UpcomingCard expenses={expenses} incomes={incomes} onGo={onGo} onEditItem={onEditItem} />
       <SpendingCard expenses={expenses} onGo={onGo} />
+      <RaioXCard month={month} totalGastos={totalOf(expenses)} version={receiptsVersion} onOpenReceipts={onOpenReceipts} />
       <RecentCard expenses={expenses} incomes={incomes} onEditItem={onEditItem} onGo={onGo} />
     </View>
   );

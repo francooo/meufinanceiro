@@ -1,0 +1,216 @@
+/* Conferência da nota lida pela IA (espelho da ReceiptReviewModal do site).
+   Tudo é editável antes de gravar: loja, data, itens, desconto e total. A soma
+   dos itens menos o desconto é comparada com o total impresso; se não bater, o
+   aviso fica vermelho e pede revisão.
+
+   Os ids da nota e do gasto nascem quando a folha abre e ficam nela: tocar em
+   Salvar de novo depois de uma falha não grava duas vezes. */
+import { useMemo, useState } from "react";
+import { Text, TextInput, View } from "react-native";
+import { AlertTriangle, CheckCircle2, CreditCard, Plus, Store, Trash2 } from "lucide-react-native";
+import { Sheet } from "../ui/Sheet";
+import { AmountField, DateField, Field, SegmentedField, SelectField, SwitchRow, TextField } from "../ui/fields";
+import { Button, IconButton } from "../ui/kit";
+import { NUM, useTheme } from "../ui/theme";
+import { parseAmount } from "../core/amount";
+import { brToIso, isoToBr } from "../core/dateinput";
+import { amountToInput, fmt, monthLabel } from "../core/format";
+import { checkTotals, guessPayment, matchListItems } from "../core/receipts";
+import { uid } from "../core/uid";
+
+const toInput = (n) => (n == null ? "" : amountToInput(n));
+const qtyInput = (n) => (n == null ? "1" : String(n).replace(".", ","));
+const readMoney = (s) => (String(s).trim() === "" ? NaN : parseAmount(s));
+
+export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods, onClose, onSave }) {
+  const { colors } = useTheme();
+  const [ids] = useState(() => ({ receipt: uid(), expense: uid() }));
+  const [store, setStore] = useState(proposal.store?.name || "");
+  const [date, setDate] = useState(proposal.date ? isoToBr(proposal.date) : "");
+  const [rows, setRows] = useState(() =>
+    proposal.items.map((it) => ({ key: uid(), description: it.description, name: it.name, qty: qtyInput(it.qty), unit: it.unit, total: toInput(it.total), doubtful: it.doubtful }))
+  );
+  const [discount, setDiscount] = useState(toInput(proposal.discount || 0));
+  const [total, setTotal] = useState(toInput(proposal.total));
+  const [kind, setKind] = useState("mercado");
+  const [createExpense, setCreateExpense] = useState(true);
+  const [paymentMethod, setPaymentMethod] = useState(() => guessPayment(proposal.paymentMethod, paymentMethods));
+  const pending = useMemo(() => (shopItems || []).filter((i) => !i.doneAt && i.kind === kind), [shopItems, kind]);
+  const [marked, setMarked] = useState(() => new Set(matchListItems(proposal.items, (shopItems || []).filter((i) => i.kind === "mercado"))));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const iso = brToIso(date);
+  const parsed = rows.map((r) => ({ ...r, qtyN: parseAmount(r.qty), totalN: readMoney(r.total) }));
+  const totalN = readMoney(total);
+  const discountN = String(discount).trim() === "" ? 0 : parseAmount(discount);
+  const check = checkTotals(parsed.map((r) => ({ total: r.totalN })), discountN, totalN);
+  const rowsOk = parsed.length > 0 && parsed.every((r) => r.name.trim() && r.qtyN > 0 && r.totalN >= 0);
+  const canSave = !!store.trim() && !!iso && totalN > 0 && !Number.isNaN(discountN) && discountN >= 0 && rowsOk && !saving;
+  const suggested = useMemo(() => new Set(matchListItems(parsed, pending)), [parsed, pending]);
+  const listChoices = pending.filter((i) => suggested.has(i.id) || marked.has(i.id));
+
+  const setRow = (key, patch) => setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const toggleMarked = (id) =>
+    setMarked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const save = async () => {
+    if (!canSave) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onSave({
+        id: ids.receipt,
+        store: { name: store.trim(), cnpj: proposal.store?.cnpj || null },
+        date: iso,
+        time: proposal.time || null,
+        accessKey: proposal.accessKey || null,
+        items: parsed.map((r) => ({
+          description: r.description || r.name.trim(),
+          name: r.name.trim(),
+          qty: r.qtyN,
+          unit: r.unit,
+          unitPrice: Math.round((r.totalN / r.qtyN) * 100) / 100,
+          total: r.totalN,
+        })),
+        discount: discountN,
+        total: totalN,
+        paymentMethod: paymentMethod || proposal.paymentMethod || null,
+        kind,
+        createExpense,
+        expenseId: createExpense ? ids.expense : undefined,
+        markDoneIds: listChoices.filter((i) => marked.has(i.id)).map((i) => i.id),
+      });
+    } catch (err) {
+      setError(err.status === 409 ? "Esta nota já foi lançada antes. Veja nas notas do mês da compra." : err.message || "Falha ao salvar a nota.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet
+      visible
+      title="Conferir nota fiscal"
+      subtitle="A IA leu a foto. Confira e corrija antes de salvar."
+      onClose={onClose}
+      onSave={save}
+      canSave={canSave}
+      saveLabel={saving ? "Salvando…" : "Salvar nota"}
+    >
+      <Field label="Loja">
+        <TextField value={store} onChangeText={setStore} placeholder="Nome do mercado ou farmácia" icon={Store} maxLength={120} invalid={!store.trim()} />
+      </Field>
+      <Field label="Data da compra" error={iso ? undefined : "Informe a data."}>
+        <DateField value={date} onChangeText={setDate} invalid={!iso} clearable={false} />
+      </Field>
+
+      <Field label={`Itens (${rows.length})`}>
+        <View className="rounded-[14px] border border-line">
+          {rows.map((r, i) => {
+            const qtyBad = !(parseAmount(r.qty) > 0);
+            const totalBad = !(readMoney(r.total) >= 0);
+            return (
+              <View key={r.key} className={"px-3 py-2.5 gap-2 " + (i > 0 ? "border-t border-line " : "") + (r.doubtful ? "bg-tint-gold" : "")}>
+                <View className="flex-row items-center gap-2">
+                  <TextInput
+                    value={r.name}
+                    onChangeText={(v) => setRow(r.key, { name: v })}
+                    accessibilityLabel="Nome do item"
+                    placeholder="Nome do item"
+                    placeholderTextColor={colors.muted}
+                    className={"flex-1 h-10 rounded-[10px] border bg-surface px-3 font-brand text-[14px] text-ink " + (r.name.trim() ? "border-line" : "border-coral")}
+                  />
+                  <IconButton icon={Trash2} label={`Remover ${r.name}`} onPress={() => setRows((prev) => prev.filter((x) => x.key !== r.key))} />
+                </View>
+                <View className="flex-row items-center gap-2">
+                  <TextInput
+                    value={r.qty}
+                    onChangeText={(v) => setRow(r.key, { qty: v.replace(/[^\d.,]/g, "") })}
+                    keyboardType="decimal-pad"
+                    accessibilityLabel="Quantidade"
+                    className={"w-16 h-10 rounded-[10px] border bg-surface px-2 font-brand text-[14px] text-ink " + (qtyBad ? "border-coral" : "border-line")}
+                    style={NUM}
+                  />
+                  <Text className="font-brand text-[13px] text-muted w-8">{r.unit}</Text>
+                  <View className="flex-1">
+                    <AmountField value={r.total} onChangeText={(v) => setRow(r.key, { total: v, doubtful: false })} invalid={totalBad} />
+                  </View>
+                </View>
+                {r.doubtful || (r.description && r.description !== r.name) ? (
+                  <Text className="font-brand text-[12px] text-muted">
+                    {r.doubtful ? <Text className="font-brand-semibold text-gold">Confira este item · </Text> : null}
+                    Na nota: {r.description}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+        <View className="mt-2 self-start">
+          <Button
+            label="Adicionar item"
+            icon={Plus}
+            variant="ghost"
+            onPress={() => setRows((prev) => [...prev, { key: uid(), description: "", name: "", qty: "1", unit: "un", total: "", doubtful: false }])}
+          />
+        </View>
+      </Field>
+
+      <View className="flex-row gap-3">
+        <View className="flex-1">
+          <Field label="Desconto" optional>
+            <AmountField value={discount} onChangeText={setDiscount} invalid={Number.isNaN(discountN) || discountN < 0} />
+          </Field>
+        </View>
+        <View className="flex-1">
+          <Field label="Total pago">
+            <AmountField value={total} onChangeText={setTotal} invalid={!(totalN > 0)} />
+          </Field>
+        </View>
+      </View>
+
+      <View className={"flex-row items-start gap-2.5 rounded-[14px] px-4 py-3 " + (check.matches ? "bg-tint-green" : "bg-tint-coral")}>
+        {check.matches ? <CheckCircle2 size={18} color={colors.positive} /> : <AlertTriangle size={18} color={colors.coral} />}
+        <Text className="flex-1 font-brand text-[14px]" style={{ color: check.matches ? colors.positive : colors.coral }}>
+          Itens {fmt(check.itemsSum)}
+          {discountN > 0 ? ` − desconto ${fmt(discountN)}` : ""} = {fmt(check.expected)}
+          {check.matches
+            ? " — bate com o total."
+            : check.diff == null
+              ? ". Informe o total impresso."
+              : ` — diferença de ${fmt(Math.abs(check.diff))} para o total de ${fmt(totalN)}. Revise os itens antes de salvar.`}
+        </Text>
+      </View>
+
+      <Field label="Tipo de compra">
+        <SegmentedField value={kind} onSelect={setKind} options={[{ value: "mercado", label: "Mercado" }, { value: "farmacia", label: "Farmácia" }]} />
+      </Field>
+      <SwitchRow
+        label={`Lançar ${fmt(Number.isNaN(totalN) ? 0 : totalN)} como gasto${iso ? ` de ${monthLabel(iso.slice(0, 7))}` : ""}`}
+        value={createExpense}
+        onToggle={() => setCreateExpense((v) => !v)}
+      />
+      {createExpense ? (
+        <Field label="Forma de pagamento" optional hint={proposal.paymentMethod ? `Na nota: ${proposal.paymentMethod}` : undefined}>
+          <SelectField value={paymentMethod} options={paymentMethods} onSelect={setPaymentMethod} title="Forma de pagamento" icon={CreditCard} placeholder="Selecione" />
+        </Field>
+      ) : null}
+
+      {listChoices.length > 0 ? (
+        <Field label="Marcar como comprados na lista">
+          {listChoices.map((li) => (
+            <SwitchRow key={li.id} label={li.title} value={marked.has(li.id)} onToggle={() => toggleMarked(li.id)} />
+          ))}
+        </Field>
+      ) : null}
+
+      {error ? <Text className="font-brand text-[13px] text-coral">{error}</Text> : null}
+    </Sheet>
+  );
+}

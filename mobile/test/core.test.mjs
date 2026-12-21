@@ -456,3 +456,19 @@ test("compras: seletor mostra a padrão primeiro e esconde arquivadas", () => {
   ];
   assert.deepEqual(listsOfKind(lists, "mercado").map((l) => l.id), ["default-mercado", "l-2"]);
 });
+
+import { checkTotals as rcCheck, matchListItems as rcMatch, guessPayment, pctLabel } from "../src/core/receipts.js";
+
+test("nota fiscal: soma × total, itens da lista e forma de pagamento", () => {
+  assert.deepEqual(rcCheck([{ total: 11 }, { total: 29.9 }], 0.9, 40), { itemsSum: 40.9, expected: 40, diff: 0, matches: true });
+  assert.equal(rcCheck([{ total: 10 }], 0, 12).matches, false);
+  assert.equal(rcCheck([{ total: 10 }], 0, NaN).diff, null);
+  assert.deepEqual(
+    rcMatch([{ name: "Leite integral 1 L", description: "LTE INTEG 1L" }], [{ id: "a", title: "leite" }, { id: "b", title: "Café" }, { id: "c", title: "Leite", doneAt: "2025-01-01" }]),
+    ["a"]
+  );
+  assert.equal(guessPayment("PIX", ["Dinheiro", "Pix"]), "Pix");
+  assert.equal(guessPayment("", ["Pix"]), "");
+  assert.equal(pctLabel(2.5), "+2,5%");
+  assert.equal(pctLabel(-1), "-1%");
+});

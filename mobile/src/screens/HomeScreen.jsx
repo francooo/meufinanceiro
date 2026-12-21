@@ -30,6 +30,8 @@ import CartoesTab from "./CartoesTab";
 import FechamentoTab from "./FechamentoTab";
 import ChecklistTab from "./ChecklistTab";
 import ShoppingTab from "./ShoppingTab";
+import ReceiptsScreen from "./ReceiptsScreen";
+import PricesScreen from "./PricesScreen";
 import ParceladosTab from "./ParceladosTab";
 import SettingsTab from "./SettingsTab";
 import CardModal, { BalanceModal } from "../modals/CardModal";
@@ -912,6 +914,43 @@ export default function HomeScreen({ email, onSignOut }) {
     return out;
   };
 
+  /* Notas fiscais: com "lançar como gasto", o gasto nasce (ou some, ao apagar a
+     nota) NO SERVIDOR — o mesmo cuidado do checkout: grava o pendente do mês
+     aberto antes e recarrega depois; se a recarga falhar, o mês fica só leitura.
+     `receiptsVersion` recarrega o raio-X da visão geral. */
+  const [receiptsOpen, setReceiptsOpen] = useState(false);
+  const [pricesOpen, setPricesOpen] = useState(false);
+  const [receiptsVersion, setReceiptsVersion] = useState(0);
+  const afterReceiptChange = async (changedMonth, expenseTouched, title) => {
+    setReceiptsVersion((v) => v + 1);
+    if (expenseTouched) {
+      dropMonths([changedMonth]);
+      if (changedMonth === monthRef.current) {
+        try {
+          await loadMonth(monthRef.current);
+        } catch (err) {
+          syncedMonthRef.current = null;
+          setSyncedMonth(null);
+          setOffline(true);
+          Alert.alert(title, "O gasto foi atualizado, mas o mês não recarregou. Puxe a tela para baixo para atualizar.");
+        }
+      }
+    }
+    await shopping.load().catch((err) => Alert.alert(title, `A lista não recarregou: ${err.message}`));
+  };
+  const saveReceipt = async (body) => {
+    if (body.createExpense) await flushSave();
+    const out = await store.saveReceipt(body);
+    await afterReceiptChange(out.month, !!out.expenseCreated, "Nota salva");
+    return out;
+  };
+  const deleteReceipt = async (r) => {
+    if (r.expenseId) await flushSave();
+    const out = await store.deleteReceipt(r.id);
+    await afterReceiptChange(out.month, !!out.expenseDeleted, "Nota apagada");
+    return out;
+  };
+
   /* Aviso com "Desfazer" para mover/juntar/arquivar listas; undo nulo = so o aviso. */
   const showUndo = (message, undo) => {
     clearTimeout(toastTimer.current);
@@ -975,6 +1014,9 @@ export default function HomeScreen({ email, onSignOut }) {
       welcome={!offline && expenses.length === 0 && incomes.length === 0 && months.length <= 1}
       onNewIncome={guard(() => setModal({ mode: "income", item: null }))}
       onNewExpense={guard(() => setModal({ mode: "expense", item: null }))}
+      month={month}
+      receiptsVersion={receiptsVersion}
+      onOpenReceipts={guard(() => setReceiptsOpen(true))}
     />
   ) : tab === "gastos" ? (
     <GastosTab
@@ -1067,6 +1109,8 @@ export default function HomeScreen({ email, onSignOut }) {
       editable={editable}
       showUndo={showUndo}
       onCheckout={checkoutShopping}
+      onOpenReceipts={() => setReceiptsOpen(true)}
+      onOpenPrices={() => setPricesOpen(true)}
     />
   ) : (
     <ChecklistTab
@@ -1215,6 +1259,17 @@ export default function HomeScreen({ email, onSignOut }) {
           onSave={saveEntry}
         />
       ) : null}
+
+      <ReceiptsScreen
+        visible={receiptsOpen}
+        month={month}
+        shopItems={shopping.shop.items}
+        paymentMethods={allPaymentMethods(extraPaymentMethods)}
+        onClose={() => setReceiptsOpen(false)}
+        onSave={saveReceipt}
+        onDelete={deleteReceipt}
+      />
+      <PricesScreen visible={pricesOpen} onClose={() => setPricesOpen(false)} />
 
       <ConfirmModal visible={!!confirming} item={confirming?.item} onCancel={() => setConfirming(null)} onConfirm={() => removeEntry()} />
 

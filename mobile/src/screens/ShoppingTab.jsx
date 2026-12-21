@@ -8,7 +8,7 @@ import { memo, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import {
   Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Info, ListPlus, Merge, MoreHorizontal as MoreIcon, Pencil,
-  Pill, Plus, ShoppingBasket, ShoppingCart, Sparkles, Trash2,
+  Pill, Plus, ReceiptText, ShoppingBasket, ShoppingCart, Sparkles, Tags, Trash2,
 } from "lucide-react-native";
 import { Touchable } from "../ui/Touchable";
 import { ActionSheet, BigAmount, Button, EmptyState, FilterChip, IconBubble, IconButton, Meter, OptionSheet, PageHeader, Panel, SectionTitle } from "../ui/kit";
@@ -72,7 +72,7 @@ const ItemRow = memo(function ItemRow({ item, kind, onToggleDone, onMore, select
 });
 
 export default function ShoppingTab({
-  kind, shop, actions, month, paymentMethods, guard, editable, showUndo, onCheckout,
+  kind, shop, actions, month, paymentMethods, guard, editable, showUndo, onCheckout, onOpenReceipts, onOpenPrices,
   selecting, isSelected, onToggleSelect,
 }) {
   const { colors } = useTheme();
@@ -174,6 +174,16 @@ export default function ShoppingTab({
   return (
     <View className="gap-3.5">
       <PageHeader title={cfg.title} subtitle={cfg.subtitle} />
+
+      {/* notas fiscais por foto e preços (APK 1.5.0) */}
+      <View className="flex-row gap-2">
+        <View className="flex-1">
+          <Button label="Notas fiscais" icon={ReceiptText} variant="secondary" size="sm" full onPress={guard(onOpenReceipts)} />
+        </View>
+        <View className="flex-1">
+          <Button label="Preços" icon={Tags} variant="secondary" size="sm" full onPress={onOpenPrices} />
+        </View>
+      </View>
 
       {/* seletor de listas */}
       <View className="flex-row items-center gap-2">
