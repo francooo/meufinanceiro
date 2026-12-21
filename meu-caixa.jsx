@@ -20,14 +20,17 @@ import Gastos from "./src/web/screens/Gastos.jsx";
 import Ganhos from "./src/web/screens/Ganhos.jsx";
 import Dividas from "./src/web/screens/Dividas.jsx";
 import { CartoesSaldos, CartoesFechamentos } from "./src/web/screens/Cartoes.jsx";
-import { Desejos, ListaCompras } from "./src/web/screens/Listas.jsx";
+import { Desejos } from "./src/web/screens/Listas.jsx";
+import Compras from "./src/web/screens/Compras.jsx";
+import { useShopping } from "./src/web/lib/useShopping.js";
+import { defaultListId, itemTotal } from "./src/web/lib/shopping.js";
 import Parcelados from "./src/web/screens/Parcelados.jsx";
 import PaymentMethodsPanel from "./src/web/screens/PaymentMethodsPanel.jsx";
 import { installmentChanges } from "./src/web/lib/installments.js";
 import { doneDateForMonth, wishesForMonth } from "./src/web/lib/wishes.js";
 import {
   ExpenseModal, IncomeModal, DebtModal, CardModal, BalanceModal, ClosingModal,
-  WishModal, ShoppingItemModal, PairModal,
+  WishModal, PairModal,
 } from "./src/web/modals/index.jsx";
 import { AssistantButton, AssistantPanel, useAssistantChat } from "./src/web/assistant/Assistant.jsx";
 
@@ -223,27 +226,6 @@ const store = {
       /* silencioso: segue em memória, sem persistir no banco */
     }
   },
-  async loadShoppingList(listType) {
-    try {
-      const res = await apiFetch(`/api/shopping?list=${listType}`);
-      if (!res.ok) return [];
-      const data = await res.json();
-      return Array.isArray(data.items) ? data.items : [];
-    } catch {
-      return [];
-    }
-  },
-  async saveShoppingList(listType, items) {
-    try {
-      await apiFetch(`/api/shopping?list=${listType}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items }),
-      });
-    } catch {
-      /* silencioso: segue em memória, sem persistir no banco */
-    }
-  },
   async loadSerasa() {
     try {
       const res = await apiFetch("/api/serasa");
@@ -321,7 +303,9 @@ export default function App() {
   const [expenses, setExpenses] = useState([]);
   const [incomes, setIncomes] = useState([]);
   const [wishlist, setWishlist] = useState([]);
-  const [shoppingLists, setShoppingLists] = useState({ mercado: [], farmacia: [] });
+  /* Mercado e Farmácia: várias listas, gravação por item (lib/useShopping.js).
+     Erro vira aviso na tela e as listas recarregam do servidor. */
+  const shopping = useShopping({ onError: (message) => showToast(message, null) });
   const [serasa, setSerasa] = useState([]);
   const [cards, setCards] = useState([]);
   // Fechamento de cartão é preso ao mês (como expenses), não global.
@@ -415,7 +399,6 @@ export default function App() {
       setExpenses([]);
       setIncomes([]);
       setWishlist([]);
-      setShoppingLists({ mercado: [], farmacia: [] });
       setSerasa([]);
       setCards([]);
       setCardClosings([]);
@@ -511,11 +494,7 @@ export default function App() {
         setExpenses(data.expenses);
         setIncomes(Array.isArray(data.incomes) ? data.incomes : []);
         setWishlist(await store.loadWishlist());
-        const [mercado, farmacia] = await Promise.all([
-          store.loadShoppingList("mercado"),
-          store.loadShoppingList("farmacia"),
-        ]);
-        setShoppingLists({ mercado, farmacia });
+        await shopping.load().catch((err) => showToast(`Falha ao carregar as listas de compras: ${err.message}`, null));
         setSerasa(await store.loadSerasa());
         setCards(await store.loadCards());
         setCardClosings(await store.loadCardClosings(initialMonth));
@@ -544,15 +523,6 @@ export default function App() {
     clearTimeout(savedTimer.current);
     savedTimer.current = setTimeout(() => setSaved(false), 1400);
   }, [wishlist, loaded, authed]);
-
-  useEffect(() => {
-    if (!authed || !loaded) return;
-    store.saveShoppingList("mercado", shoppingLists.mercado);
-    store.saveShoppingList("farmacia", shoppingLists.farmacia);
-    setSaved(true);
-    clearTimeout(savedTimer.current);
-    savedTimer.current = setTimeout(() => setSaved(false), 1400);
-  }, [shoppingLists, loaded, authed]);
 
   useEffect(() => {
     if (!authed || !loaded) return;
@@ -659,8 +629,8 @@ export default function App() {
         ["expense", expenses],
         ["income", incomes],
         ["wish", wishlist],
-        ["mercado", shoppingLists.mercado],
-        ["farmacia", shoppingLists.farmacia],
+        ["mercado", shopping.shop.items.filter((i) => i.kind === "mercado").map((i) => ({ id: i.id, value: itemTotal(i) }))],
+        ["farmacia", shopping.shop.items.filter((i) => i.kind === "farmacia").map((i) => ({ id: i.id, value: itemTotal(i) }))],
         ["serasa", serasa],
       ];
       for (const [kind, list] of buckets) {
@@ -677,7 +647,7 @@ export default function App() {
       }
     }
     return { count, inflow, outflow, net: inflow - outflow, mixed: inflow > 0 && outflow > 0, byKind };
-  }, [selectedKeys, expenses, incomes, wishlist, shoppingLists, serasa]);
+  }, [selectedKeys, expenses, incomes, wishlist, shopping.shop.items, serasa]);
 
   // Com uma origem só a quebra já é a contagem ("2 gastos"); com várias, o total
   // vem na frente para sobreviver ao `truncate` da barra em telas estreitas.
@@ -941,7 +911,6 @@ export default function App() {
     else if (mode === "serasa") setSerasa((p) => p.filter((s) => s.id !== id));
     else if (mode === "card") setCards((p) => p.filter((c) => c.id !== id));
     else if (mode === "closing") setCardClosings((p) => p.filter((c) => c.id !== id));
-    else setShoppingLists((prev) => ({ ...prev, [mode]: prev[mode].filter((it) => it.id !== id) }));
     setConfirmState(null);
   };
   const saveCard = (data, id) => {
@@ -1055,14 +1024,28 @@ export default function App() {
       prev.map((w) => (orderById.has(w.id) ? { ...w, order: orderById.get(w.id) } : w))
     );
   };
-  const saveShoppingItem = (listType, data, id) => {
-    setShoppingLists((prev) => ({
-      ...prev,
-      [listType]: id
-        ? prev[listType].map((it) => (it.id === id ? { ...it, ...data } : it))
-        : [...prev[listType], { id: uid(), doneAt: null, ...data }],
-    }));
-    setModal(null);
+  /* Item vindo da assistente: entra na lista padrão do tipo, por item. */
+  const saveShoppingItem = (listType, data) => {
+    const { quantity, ...rest } = data;
+    shopping.createItem(defaultListId(listType), { id: uid(), ...rest }).catch((err) => console.warn("compras:", err.message));
+  };
+
+  /* "Finalizar compra" com gasto cria o gasto NO SERVIDOR; o mês na tela é
+     gravado por substituição total a cada mudança. Recarrega o mês em seguida,
+     senão a próxima gravação apagaria o gasto novo. Sem conseguir recarregar,
+     cai na tela de erro de carregamento (nada é gravado por cima). */
+  const checkoutShopping = async (listId, body) => {
+    const out = await shopping.checkout(listId, body);
+    if (body.createExpense && body.month === month) {
+      const data = await store.load(month);
+      if (data && Array.isArray(data.expenses)) {
+        setExpenses(data.expenses);
+        setIncomes(Array.isArray(data.incomes) ? data.incomes : []);
+      } else {
+        setLoadError(true);
+      }
+    }
+    return out;
   };
   /* Confirmar da assistente: o mesmo caminho dos formulários, então o item
      entra no estado e o autosave grava como sempre. */
@@ -1081,19 +1064,6 @@ export default function App() {
     setCardClosings((prev) => prev.map((c) => (c.id === id ? { ...c, paidAt: c.paidAt ? null : paidAt } : c)));
   };
 
-  const toggleShoppingItemDone = (listType, id) => {
-    const doneAt = doneDateForMonth(month);
-    setShoppingLists((prev) => ({
-      ...prev,
-      [listType]: prev[listType].map((it) => (it.id === id ? { ...it, doneAt: it.doneAt ? null : doneAt } : it)),
-    }));
-  };
-  const clearDoneShoppingItems = (listType) => {
-    setShoppingLists((prev) => ({
-      ...prev,
-      [listType]: prev[listType].filter((it) => !it.doneAt),
-    }));
-  };
   // Arrastar na lista de desejos: a tela devolve a ordem nova dos ids do grupo.
   const reorderWish = (ids) => {
     const orderById = new Map(ids.map((id, i) => [id, i]));
@@ -1356,16 +1326,14 @@ export default function App() {
             )}
 
             {(tab === "mercado" || tab === "farmacia") && (
-              <ListaCompras
+              <Compras
                 key={tab}
                 kind={tab}
-                items={shoppingLists[tab]}
+                shop={shopping.shop}
+                actions={{ ...shopping, checkout: checkoutShopping }}
                 month={month}
-                onAdd={() => setModal({ mode: tab, item: null })}
-                onEdit={(item) => setModal({ mode: tab, item })}
-                onDelete={askDelete(tab)}
-                onToggleDone={(item) => toggleShoppingItemDone(tab, item.id)}
-                onClearDone={tab === "mercado" ? () => clearDoneShoppingItems("mercado") : undefined}
+                paymentMethods={allPaymentMethods(extraPaymentMethods)}
+                showToast={showToast}
                 {...selectionProps(tab)}
               />
             )}
@@ -1471,14 +1439,6 @@ export default function App() {
         <ClosingModal item={modal.item} suggestions={closingSuggestions} onClose={closeModal} onSave={saveClosing} />
       )}
       {modal?.mode === "wish" && <WishModal item={modal.item} onClose={closeModal} onSave={saveWish} />}
-      {(modal?.mode === "mercado" || modal?.mode === "farmacia") && (
-        <ShoppingItemModal
-          kind={modal.mode}
-          item={modal.item}
-          onClose={closeModal}
-          onSave={(data, id) => saveShoppingItem(modal.mode, data, id)}
-        />
-      )}
       {modal?.mode === "pair" && <PairModal onClose={closeModal} />}
 
       {scopeState && (

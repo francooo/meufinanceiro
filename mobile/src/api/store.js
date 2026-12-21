@@ -49,12 +49,34 @@ export const store = {
     return keep("wishlist")(Array.isArray(d.items) ? d.items : []);
   },
   saveWishlist: (items) => request("/api/wishlist", { method: "PUT", body: { items } }),
-  loadShoppingList: async (list) => {
-    const d = await request(`/api/shopping?list=${list}`);
-    return keep(`shopping-${list}`)(Array.isArray(d.items) ? d.items : []);
+  /* ---------- listas de compras (escrita por item) ----------
+     Todas lançam em falha; quem chama mostra o erro e recarrega. Os ids (item,
+     lista, gasto do "Finalizar compra") vêm do app e são reusados no retry. */
+  loadShopping: async () => {
+    const d = await request("/api/shopping/lists");
+    return keep("shopping-v2")({
+      lists: Array.isArray(d.lists) ? d.lists : [],
+      items: Array.isArray(d.items) ? d.items : [],
+    });
   },
-  saveShoppingList: (list, items) =>
-    request(`/api/shopping?list=${list}`, { method: "PUT", body: { items } }),
+  createShoppingList: (list) => request("/api/shopping/lists", { method: "POST", body: list }),
+  updateShoppingList: (id, changes) =>
+    request(`/api/shopping/lists/${encodeURIComponent(id)}`, { method: "PATCH", body: changes }),
+  createShoppingItem: (item) => request("/api/shopping/items", { method: "POST", body: item }),
+  updateShoppingItem: (id, changes) =>
+    request(`/api/shopping/items/${encodeURIComponent(id)}`, { method: "PATCH", body: changes }),
+  deleteShoppingItem: (id) => request(`/api/shopping/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /* Devolve [{ id, fromListId }]: é o que o "Desfazer" usa para voltar cada item. */
+  moveShoppingItems: async (ids, toListId) => {
+    const d = await request("/api/shopping/items/move", { method: "POST", body: { ids, toListId } });
+    return Array.isArray(d.moved) ? d.moved : [];
+  },
+  mergeShoppingLists: (fromId, intoListId) =>
+    request(`/api/shopping/lists/${encodeURIComponent(fromId)}/merge`, { method: "POST", body: { intoListId } }),
+  checkoutShoppingList: (listId, body) =>
+    request(`/api/shopping/lists/${encodeURIComponent(listId)}/checkout`, { method: "POST", body }),
+  /* Texto livre → itens propostos pela IA ({ items }). Não grava nada. */
+  parseShoppingText: (text) => request("/api/shopping/parse", { method: "POST", body: { text } }),
   loadSerasa: async () => {
     const d = await request("/api/serasa");
     return keep("serasa")(Array.isArray(d.items) ? d.items : []);
