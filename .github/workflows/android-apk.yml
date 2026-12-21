@@ -8,13 +8,17 @@
 #
 # Perfil "preview" do eas.json: canal preview (as atualizações remotas chegam
 # nele), APK, e versionCode incrementado no Expo a cada build.
+#
+# Cada build vira uma Release do repositório com o arquivo meu-financeiro.apk.
+# Link fixo para a mais recente:
+#   https://github.com/francooo/meufinanceiro/releases/latest/download/meu-financeiro.apk
 name: APK Android
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # criar a release com o APK
 
 concurrency:
   group: android-apk
@@ -67,6 +71,7 @@ jobs:
           OUT="$GITHUB_WORKSPACE/meu-financeiro-$VERSION.apk"
           eas build --local --platform android --profile preview --non-interactive --output "$OUT"
           echo "APK_PATH=$OUT" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
 
       # Para conferir com o SHA-256 que `eas credentials` mostra.
       - name: Assinatura do APK
@@ -80,3 +85,15 @@ jobs:
           path: ${{ env.APK_PATH }}
           retention-days: 30
           if-no-files-found: error
+
+      - name: Publicar na Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_number }}
+        run: |
+          cp "$APK_PATH" "$RUNNER_TEMP/meu-financeiro.apk"
+          gh release create "app-v$APP_VERSION-build$RUN" "$RUNNER_TEMP/meu-financeiro.apk" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "App Android $APP_VERSION (build $RUN)" \
+            --notes "Baixe o meu-financeiro.apk abaixo e instale por cima da versão anterior (o login e os dados continuam). Se o Android pedir, permita instalar de fonte desconhecida."
+          echo "APK: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/meu-financeiro.apk" >> "$GITHUB_STEP_SUMMARY"
