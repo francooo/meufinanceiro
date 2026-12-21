@@ -114,3 +114,49 @@ test("itens da lista que aparecem na nota", () => {
   assert.deepEqual(matchListItems(receipt, list), ["1", "2"]);
   assert.equal(normalizeProductName("Café  Pilão-500g"), "cafe pilao 500g");
 });
+
+import { basketInflation, marketSummary, sanitizeTag, prevMonthOf } from "../receipt-core.js";
+
+test("inflação da cesta: ponderada pelo gasto, só produtos que já tinham preço", () => {
+  const rows = [
+    { normName: "leite", name: "Leite", unitPrice: 5, total: 10, date: "2026-10-05" },
+    { normName: "arroz", name: "Arroz", unitPrice: 20, total: 20, date: "2026-10-05" },
+    // novembro: leite +10% (gasto 11), arroz −5% (gasto 19), café é novo (fora)
+    { normName: "leite", name: "Leite", unitPrice: 5.5, total: 11, date: "2026-11-02" },
+    { normName: "arroz", name: "Arroz", unitPrice: 19, total: 19, date: "2026-11-02" },
+    { normName: "cafe", name: "Café", unitPrice: 30, total: 30, date: "2026-11-02" },
+  ];
+  const { months, movers } = basketInflation(rows);
+  assert.equal(months[0].change, null, "primeiro mês não tem base");
+  assert.equal(months[1].matched, 2);
+  assert.equal(months[1].products, 3);
+  // (11×1,10 + 19×0,95) ÷ 30 − 1 = +0,5%
+  assert.equal(months[1].change, 0.5);
+  assert.deepEqual(movers.map((m) => [m.name, m.change]), [["Leite", 10], ["Arroz", -5]]);
+});
+
+test("raio-X: total por loja e tipo, comparação com o mês anterior", () => {
+  const s = marketSummary([
+    { storeName: "Atacadão", kind: "mercado", total: "300", date: "2026-12-03" },
+    { storeName: "Atacadão", kind: "mercado", total: "100", date: "2026-12-20" },
+    { storeName: "Drogasil", kind: "farmacia", total: "50", date: "2026-12-10" },
+    { storeName: "Assaí", kind: "mercado", total: "500", date: "2026-11-15" },
+  ], "2026-12", "2026-11");
+  assert.equal(s.total, 450);
+  assert.equal(s.count, 3);
+  assert.deepEqual(s.byKind, { mercado: 400, farmacia: 50 });
+  assert.deepEqual(s.byStore[0], { store: "Atacadão", total: 400, count: 2 });
+  assert.equal(s.previous.total, 500);
+  assert.equal(s.change, -10);
+  assert.equal(marketSummary([], "2026-12", "2026-11").change, null);
+  assert.equal(prevMonthOf("2026-01"), "2025-12");
+});
+
+test("etiqueta: preço obrigatório, kg para pesados, embalagem opcional", () => {
+  assert.deepEqual(sanitizeTag({ name: "Arroz Tio João 5kg", price: "27,90", unit: "un", sizeValue: 5, sizeUnit: "kg", promo: true }), {
+    name: "Arroz Tio João 5kg", price: 27.9, unit: "un", sizeValue: 5, sizeUnit: "kg", promo: true,
+  });
+  assert.equal(sanitizeTag({ name: "Picanha", price: 79.9, unit: "KG" }).unit, "kg");
+  assert.equal(sanitizeTag({ price: null }), null);
+  assert.equal(sanitizeTag({ price: 0 }), null);
+});

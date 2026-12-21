@@ -5,14 +5,15 @@
    mês; o comprado aparece só no mês em que foi comprado (wishesForMonth).
    "Modo Mercado" troca a lista pela visão de carrinho: marcar no carrinho,
    preço da etiqueta, total, orçamento e Finalizar compra. */
-import { useMemo, useState } from "react";
-import { Archive, ArrowRightLeft, Check, ChevronDown, Info, ListPlus, Merge, Pencil, Pill, Plus, ShoppingBasket, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Archive, ArrowRightLeft, Camera, Check, ChevronDown, Info, ListPlus, Merge, Pencil, Pill, Plus, ShoppingBasket, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
 import { ActionMenu, Button, Checkbox, EmptyState, IconAction, IconBubble, Meter, PageHeader, Panel, PanelTitle } from "../ui/core.jsx";
 import { ConfirmDialog } from "../ui/form.jsx";
 import { amountToInput, fmt, formatDateBR, monthLabel, monthName, parseAmount } from "../lib/format.js";
 import { doneDateForMonth, wishesForMonth } from "../lib/wishes.js";
 import { budgetState, cartTotals, defaultListId, formatQty, formatSize, isDefaultList, itemTotal, listsOfKind, unitPrice } from "../lib/shopping.js";
 import { BigAmount, SelectionBanner, SummaryLabel, SummaryMeta } from "./shared.jsx";
+import { receiptsApi } from "../lib/receipts.js";
 import { CheckoutModal, ListPickerModal, ShoppingItemModal, ShoppingListModal, ShoppingParseModal } from "../modals/shopping.jsx";
 
 const KIND = {
@@ -22,8 +23,16 @@ const KIND = {
 
 const barColor = (state) => (state === "estourou" ? "rgb(var(--coral))" : state === "alerta" ? "rgb(var(--gold))" : "rgb(var(--positive))");
 
+/* Preço do item no carrinho. A câmera lê a etiqueta pela IA (/api/prices/tag)
+   e só preenche o campo: o valor vale quando a pessoa confirma (Enter ou sair
+   do campo), como se tivesse digitado. */
 function ShelfPrice({ item, onCommit }) {
   const [text, setText] = useState(item.shelfPrice != null ? amountToInput(item.shelfPrice) : "");
+  const [reading, setReading] = useState(false);
+  const [readNote, setReadNote] = useState("");
+  const [readError, setReadError] = useState("");
+  const inputRef = useRef(null);
+  const fileRef = useRef(null);
   const commit = () => {
     const raw = text.trim();
     const n = raw === "" ? null : parseAmount(raw);
@@ -31,24 +40,69 @@ function ShelfPrice({ item, onCommit }) {
     if (n === (item.shelfPrice ?? null)) return;
     onCommit(n);
   };
+  const readTag = async (file) => {
+    if (!file) return;
+    setReading(true);
+    setReadError("");
+    setReadNote("");
+    try {
+      const tag = await receiptsApi.readTag(file);
+      setText(amountToInput(tag.price));
+      setReadNote(`Lido da etiqueta${tag.name ? `: ${tag.name}` : ""}${tag.unit === "kg" ? " (preço por kg)" : ""}${tag.promo ? " · promoção" : ""}. Confira e tecle Enter.`);
+      inputRef.current?.focus();
+    } catch (err) {
+      setReadError(err.message);
+    } finally {
+      setReading(false);
+    }
+  };
   const weighed = item.unit && item.unit !== "un" && item.unit !== "pct";
   return (
-    <label className="flex items-center gap-2 text-[13px] text-muted">
-      {weighed ? "Preço na balança" : "Preço da etiqueta"}
-      <span className="relative">
-        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted">R$</span>
+    <div>
+      <div className="flex items-center gap-2 text-[13px] text-muted">
+        <label className="flex items-center gap-2">
+          {weighed ? "Preço na balança" : "Preço da etiqueta"}
+          <span className="relative">
+            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted">R$</span>
+            <input
+              ref={inputRef}
+              inputMode="decimal"
+              value={text}
+              onChange={(e) => setText(e.target.value.replace(/[^\d.,]/g, ""))}
+              onBlur={commit}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              placeholder="0,00"
+              aria-label={`Preço de ${item.title}`}
+              className="h-9 w-28 rounded-lg border border-line bg-surface pl-8 pr-2 text-[15px] text-ink tabular-nums"
+            />
+          </span>
+        </label>
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={reading}
+          aria-label={`Fotografar a etiqueta de ${item.title}`}
+          title="Fotografar a etiqueta"
+          className="h-9 w-9 grid place-items-center rounded-lg border border-line bg-surface text-ink disabled:opacity-50"
+        >
+          <Camera size={16} />
+        </button>
         <input
-          inputMode="decimal"
-          value={text}
-          onChange={(e) => setText(e.target.value.replace(/[^\d.,]/g, ""))}
-          onBlur={commit}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          placeholder="0,00"
-          aria-label={`Preço de ${item.title}`}
-          className="h-9 w-28 rounded-lg border border-line bg-surface pl-8 pr-2 text-[15px] text-ink tabular-nums"
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(e) => {
+            readTag(e.target.files?.[0]);
+            e.target.value = "";
+          }}
         />
-      </span>
-    </label>
+        {reading && <span>Lendo…</span>}
+      </div>
+      {readNote && <p className="mt-1 text-[12px] text-muted">{readNote}</p>}
+      {readError && <p className="mt-1 text-[12px] text-coral">{readError}</p>}
+    </div>
   );
 }
 

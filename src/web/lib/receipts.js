@@ -53,6 +53,16 @@ export const receiptsApi = {
   list: async (month) => (await api(`/api/receipts?month=${encodeURIComponent(month)}`)).receipts || [],
   remove: (id) => api(`/api/receipts/${encodeURIComponent(id)}`, { method: "DELETE" }),
   prices: async (q) => (await api(`/api/prices?q=${encodeURIComponent(q || "")}`)).products || [],
+  inflation: () => api("/api/prices/inflation"),
+  summary: (month) => api(`/api/receipts/summary?month=${encodeURIComponent(month)}`),
+  /* Foto da etiqueta no Modo Mercado: devolve { name, price, unit, ... }.
+     Só lê; o preço vai para o campo e a pessoa confirma. */
+  readTag: async (file) => {
+    const form = new FormData();
+    form.append("photo", await compressImage(file, { maxSide: 1280, maxBytes: 600_000 }), "etiqueta.jpg");
+    const { tag } = await api("/api/prices/tag", { method: "POST", form });
+    return tag;
+  },
 };
 
 const round2 = (n) => Math.round(n * 100) / 100;
