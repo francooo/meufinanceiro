@@ -18,6 +18,7 @@ import {
 } from "./auth.js";
 import { registerAssistantRoutes } from "./assistant.js";
 import { registerShoppingRoutes } from "./shopping.js";
+import { registerHouseholdRoutes } from "./households.js";
 import { registerReceiptRoutes } from "./receipts.js";
 
 const MONTH_RE = /^\d{4}-\d{2}$/;
@@ -547,6 +548,7 @@ createRoute("/api/shopping", {
 
 /* Listas de compras: escrita por item, mover, juntar e finalizar compra. */
 registerShoppingRoutes(app, { requireAuth });
+registerHouseholdRoutes(app, { requireAuth, rateLimit });
 
 /* Notas fiscais por foto e histórico de preços. */
 registerReceiptRoutes(app, { requireAuth });

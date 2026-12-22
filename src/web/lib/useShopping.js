@@ -29,12 +29,15 @@ const enc = encodeURIComponent;
 
 export const shoppingApi = {
   load: () => api("/api/shopping/lists"),
+  share: (id, householdId) => api(`/api/shopping/lists/${enc(id)}/share`, { method: "POST", body: { householdId } }),
   parse: (text) => api("/api/shopping/parse", { method: "POST", body: { text } }),
 };
 
 export function useShopping({ onError }) {
   const [shop, setShopState] = useState(EMPTY);
   const shopRef = useRef(EMPTY);
+  /* Escritas em voo: a recarga periódica das listas da casa espera elas. */
+  const pendingRef = useRef(0);
   const setShop = useCallback((fn) => {
     setShopState((prev) => {
       const next = typeof fn === "function" ? fn(prev) : fn;
@@ -50,11 +53,25 @@ export function useShopping({ onError }) {
     return data;
   }, [setShop]);
 
+  /* Recarga silenciosa (lista da casa aberta, aba de volta ao foco). Lança em falha. */
+  const refresh = useCallback(async () => {
+    if (pendingRef.current > 0) return null;
+    const d = await shoppingApi.load();
+    if (pendingRef.current > 0) return null;
+    const data = { lists: Array.isArray(d.lists) ? d.lists : [], items: Array.isArray(d.items) ? d.items : [] };
+    setShop(data);
+    return data;
+  }, [setShop]);
+
   const write = async (failTitle, local, remote) => {
     if (local) setShop(local);
+    pendingRef.current += 1;
     try {
-      return await remote();
+      const out = await remote();
+      pendingRef.current -= 1;
+      return out;
     } catch (err) {
+      pendingRef.current -= 1;
       onError(`${failTitle}: ${err.message}`);
       await load().catch((e) => console.warn("recarregar listas falhou:", e.message));
       throw err;
@@ -112,6 +129,14 @@ export function useShopping({ onError }) {
     );
     return list;
   };
+  /* Compartilhar com uma casa ou tornar pessoal (house = null). */
+  const shareList = (id, house) =>
+    write(
+      "Não foi possível compartilhar a lista",
+      (st) => ({ ...st, lists: st.lists.map((l) => (l.id === id ? { ...l, householdId: house?.id ?? null, householdName: house?.name ?? null } : l)) }),
+      () => shoppingApi.share(id, house?.id ?? null)
+    );
+
   const updateList = (id, changes) => {
     const local = { ...changes };
     if ("archived" in changes) {
@@ -144,6 +169,7 @@ export function useShopping({ onError }) {
   };
 
   return {
+    refresh, shareList,
     shop, load, createItem, updateItem, deleteItem, toggleCart, toggleDone, moveItems, undoMove,
     createList, updateList, mergeLists, undoMerge, checkout,
   };

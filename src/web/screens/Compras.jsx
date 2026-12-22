@@ -5,8 +5,8 @@
    mês; o comprado aparece só no mês em que foi comprado (wishesForMonth).
    "Modo Mercado" troca a lista pela visão de carrinho: marcar no carrinho,
    preço da etiqueta, total, orçamento e Finalizar compra. */
-import { useMemo, useRef, useState } from "react";
-import { Archive, ArrowRightLeft, Camera, Check, ChevronDown, Info, ListPlus, Merge, Pencil, Pill, Plus, ShoppingBasket, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Archive, ArrowRightLeft, Camera, Check, ChevronDown, Home, Info, ListPlus, Merge, Pencil, Pill, Plus, ShoppingBasket, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
 import { ActionMenu, Button, Checkbox, EmptyState, IconAction, IconBubble, Meter, PageHeader, Panel, PanelTitle } from "../ui/core.jsx";
 import { ConfirmDialog } from "../ui/form.jsx";
 import { amountToInput, fmt, formatDateBR, monthLabel, monthName, parseAmount } from "../lib/format.js";
@@ -20,6 +20,11 @@ const KIND = {
   mercado: { title: "Mercado", subtitle: "Suas listas de compras", icon: ShoppingCart, rowIcon: ShoppingBasket },
   farmacia: { title: "Farmácia", subtitle: "Remédios e itens de cuidado", icon: Pill, rowIcon: Pill },
 };
+
+/* Casa (fase 3): lista compartilhada recarrega sozinha enquanto está aberta. */
+const SHARE_POLL_MS = 15000;
+const PERSONAL = "__pessoal__";
+const firstName = (name, email) => (name ? name.split(" ")[0] : String(email || "").split("@")[0]);
 
 const barColor = (state) => (state === "estourou" ? "rgb(var(--coral))" : state === "alerta" ? "rgb(var(--gold))" : "rgb(var(--positive))");
 
@@ -106,7 +111,7 @@ function ShelfPrice({ item, onCommit }) {
   );
 }
 
-export default function Compras({ kind, shop, actions, month, paymentMethods, showToast, selecting, isSelected, onToggleSelect }) {
+export default function Compras({ kind, shop, actions, month, paymentMethods, showToast, selecting, isSelected, onToggleSelect, households, me }) {
   const cfg = KIND[kind];
   const lists = useMemo(() => listsOfKind(shop.lists, kind), [shop.lists, kind]);
   const [activeId, setActiveId] = useState(defaultListId(kind));
@@ -131,11 +136,50 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
   /* O aviso de erro já saiu pelo useShopping; aqui só não deixamos a promessa solta. */
   const fire = (p) => p.catch((err) => console.warn("compras:", err.message));
 
+  const sharedWith = active?.householdId || null;
+  const refresh = actions.refresh;
+  useEffect(() => {
+    if (!sharedWith) return undefined;
+    const t = setInterval(() => {
+      refresh().catch((err) => console.warn("recarregar lista da casa:", err.message));
+    }, SHARE_POLL_MS);
+    return () => clearInterval(t);
+  }, [sharedWith, refresh]);
+
+  const shareTargets = useMemo(() => {
+    const opts = (households || []).filter((h) => h.id !== sharedWith).map((h) => ({ value: h.id, label: h.name }));
+    if (sharedWith) opts.push({ value: PERSONAL, label: "Só minha (tirar da casa)" });
+    return opts;
+  }, [households, sharedWith]);
+
+  const shareTo = async (value) => {
+    const id = listId;
+    const before = sharedWith ? { id: sharedWith, name: active.householdName } : null;
+    const house = value === PERSONAL ? null : (households || []).find((h) => h.id === value);
+    await actions.shareList(id, house);
+    showToast(house ? `Lista compartilhada com ${house.name}` : "A lista agora é só sua", null, () => fire(actions.shareList(id, before)));
+  };
+
+  const shareMenu = () => {
+    if (isDefaultList(listId)) {
+      showToast("A lista padrão é pessoal. Crie uma lista nova, compartilhe com a casa e mova os itens para ela.", null);
+      return;
+    }
+    if (shareTargets.length === 0) {
+      showToast("Crie uma casa ou entre com um código em Configurações › Casa.", null);
+      return;
+    }
+    setPicker({ mode: "share" });
+  };
+
   const targets = useMemo(
     () =>
       [...listsOfKind(shop.lists, "mercado"), ...listsOfKind(shop.lists, "farmacia")]
         .filter((l) => l.id !== listId)
-        .map((l) => ({ value: l.id, label: l.kind === kind ? l.name : `${l.name} (${KIND[l.kind].title})` })),
+        .map((l) => {
+          const label = l.kind === kind ? l.name : `${l.name} (${KIND[l.kind].title})`;
+          return { value: l.id, label: l.householdName ? `${label} · ${l.householdName}` : label };
+        }),
     [shop.lists, listId, kind]
   );
   const nameOf = (id) => shop.lists.find((l) => l.id === id)?.name || "outra lista";
@@ -180,6 +224,7 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
     const price = it.shelfPrice ?? (it.value > 0 ? it.value : null);
     const per = price != null && it.sizeValue ? unitPrice(price, it.sizeValue, it.sizeUnit) : null;
     const total = itemTotal(it);
+    const by = sharedWith && it.addedBy && it.addedBy !== me ? `por ${firstName(it.addedByName, it.addedBy)}` : null;
     return (
       <div key={it.id} className="group flex items-center gap-3 sm:gap-4 py-3.5 border-t border-line first:border-t-0">
         {selecting && <Checkbox checked={isSelected(it.id)} onChange={() => onToggleSelect(it.id)} label={`Selecionar ${it.title}`} />}
@@ -193,7 +238,7 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
         <div className="min-w-0 flex-1">
           <p className={"text-[15px] sm:text-[16px] truncate " + (isDone ? "text-muted" : "text-ink")}>{it.title}</p>
           <p className="text-[13px] text-muted truncate">
-            {[extra, isDone ? `Comprado em ${formatDateBR(it.doneAt)}` : it.inCartAt ? "No carrinho" : it.note, per && !isDone ? `${fmt(per.value)} por ${per.per}` : null]
+            {[extra, isDone ? `Comprado em ${formatDateBR(it.doneAt)}` : it.inCartAt ? "No carrinho" : it.note, per && !isDone ? `${fmt(per.value)} por ${per.per}` : null, by]
               .filter(Boolean)
               .join(" · ")}
           </p>
@@ -243,8 +288,10 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
               type="button"
               onClick={() => setActiveId(l.id)}
               aria-pressed={l.id === listId}
-              className={"h-10 px-3.5 rounded-xl border text-[14px] " + (l.id === listId ? "bg-tint-green border-positive/40 text-positive font-semibold" : "bg-surface border-line text-ink hover:bg-surface-2")}
+              className={"h-10 px-3.5 rounded-xl border text-[14px] inline-flex items-center gap-1.5 " + (l.id === listId ? "bg-tint-green border-positive/40 text-positive font-semibold" : "bg-surface border-line text-ink hover:bg-surface-2")}
+              title={l.householdName ? `Compartilhada com ${l.householdName}` : undefined}
             >
+              {l.householdId && <Home size={15} aria-label="Lista da casa" />}
               {l.name}
             </button>
           ))}
@@ -254,10 +301,16 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
               label={`Opções da lista ${active.name}`}
               items={[
                 { label: "Renomear e orçamento", icon: Pencil, onClick: () => setListModal({ list: active }) },
+                { label: sharedWith ? "Compartilhamento" : "Compartilhar com a casa", icon: Home, onClick: shareMenu },
                 targets.length > 0 && { label: "Juntar com outra lista", icon: Merge, onClick: () => setPicker({ mode: "merge" }) },
                 !isDefaultList(active.id) && { label: "Arquivar lista", icon: Archive, onClick: () => fire(archive()) },
               ]}
             />
+          )}
+          {sharedWith && (
+            <p className="w-full text-[13px] text-muted inline-flex items-center gap-1.5">
+              <Home size={14} className="text-positive" /> Compartilhada com {active.householdName} · atualiza sozinha
+            </p>
           )}
         </div>
       )}
@@ -380,13 +433,14 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
       {listModal && <ShoppingListModal kind={kind} list={listModal.list} onClose={() => setListModal(null)} onSave={(d) => fire(saveList(d))} />}
       {picker && (
         <ListPickerModal
-          title={picker.mode === "merge" ? `Juntar “${active?.name}” em…` : "Mover para…"}
-          options={targets}
+          title={picker.mode === "merge" ? `Juntar “${active?.name}” em…` : picker.mode === "share" ? `Compartilhar “${active?.name}” com…` : "Mover para…"}
+          options={picker.mode === "share" ? shareTargets : targets}
           onClose={() => setPicker(null)}
           onPick={(toId) => {
             const p = picker;
             setPicker(null);
             if (p.mode === "merge") fire(mergeInto(toId));
+            else if (p.mode === "share") fire(shareTo(toId));
             else fire(moveTo(p.ids, toId));
           }}
         />

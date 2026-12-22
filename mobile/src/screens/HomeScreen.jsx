@@ -45,6 +45,7 @@ import { AssistantFab, ASSISTANT_FAB_SPACE } from "../ui/AssistantFab";
 import { useAssistantChat } from "../hooks/useAssistantChat";
 import { useAutoUpdate } from "../hooks/useAutoUpdate";
 import { useShopping } from "../hooks/useShopping";
+import { useHouseholds } from "../hooks/useHouseholds";
 import { defaultListId, itemTotal } from "../core/shopping";
 
 export default function HomeScreen({ email, onSignOut }) {
@@ -117,6 +118,9 @@ export default function HomeScreen({ email, onSignOut }) {
      coleção). O estado vive no hook; a aba e a calculadora leem daqui. */
   const shopping = useShopping({ track });
   const shoppingLoad = shopping.load;
+  const shoppingRefresh = shopping.refresh;
+  const houses = useHouseholds({ onListsChanged: shopping.load });
+  const housesLoad = houses.load;
 
   const monthRef = useRef(month);
   monthRef.current = month;
@@ -242,13 +246,14 @@ export default function HomeScreen({ email, onSignOut }) {
       if (s !== "active") return;
       Promise.all([
         loadMonth(monthRef.current),
-        globalsSyncedRef.current ? null : loadGlobals(),
+        /* listas da casa: outra pessoa pode ter mexido enquanto o app dormia */
+        globalsSyncedRef.current ? shoppingRefresh() : loadGlobals(),
       ]).catch((err) => {
         if (err?.message !== "unauthorized") setOffline(true);
       });
     });
     return () => sub.remove();
-  }, [loadMonth, loadGlobals]);
+  }, [loadMonth, loadGlobals, shoppingRefresh]);
 
   /* Reforco defensivo: trocar de aba ou de mes nunca pode deixar o scroll preso
      por um arraste que foi interrompido antes de terminar. O cleanup do
@@ -653,6 +658,15 @@ export default function HomeScreen({ email, onSignOut }) {
   useEffect(() => {
     if (tab === "config") loadRegistry();
   }, [tab, loadRegistry]);
+
+  /* Casas: carregadas ao abrir Ajustes ou as listas (o menu da lista oferece
+     "Compartilhar com a casa"). A falha fica em houses.error, mostrada no
+     painel Casa com "Tentar novamente". */
+  useEffect(() => {
+    if (tab === "config" || tab === "mercado" || tab === "farmacia") {
+      housesLoad().catch((err) => console.warn("casas:", err?.message));
+    }
+  }, [tab, housesLoad]);
 
   /* Nomes dos seletores + cadastro, depois de qualquer mudanca. */
   const reloadPaymentMethods = useCallback(async () => {
@@ -1096,6 +1110,7 @@ export default function HomeScreen({ email, onSignOut }) {
       onRetryRegistry={loadRegistry}
       onCreateMethod={createPaymentMethod}
       onUpdateMethod={updatePaymentMethod}
+      houses={houses}
     />
   ) : tab === "mercado" || tab === "farmacia" ? (
     <ShoppingTab
@@ -1112,6 +1127,8 @@ export default function HomeScreen({ email, onSignOut }) {
       onCheckout={checkoutShopping}
       onOpenReceipts={() => setReceiptsOpen(true)}
       onOpenPrices={() => setPricesOpen(true)}
+      households={houses.households}
+      me={houses.me || email}
     />
   ) : (
     <ChecklistTab

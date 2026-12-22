@@ -7,7 +7,8 @@
    na lista padrão de cada tipo. */
 import {
   getShoppingLists, getShoppingItems, createShoppingList, updateShoppingList, createListItem, updateListItem,
-  deleteListItem, moveListItems, mergeShoppingLists, checkoutShoppingList, NotFoundError, ConflictError, MAX_ID_LENGTH,
+  deleteListItem, moveListItems, mergeShoppingLists, checkoutShoppingList, shareShoppingList, NotFoundError, ConflictError,
+  ForbiddenError, MAX_ID_LENGTH,
 } from "./db.js";
 import { LIST_KINDS, sanitizeItemFields, itemProblem } from "./shopping-core.js";
 
@@ -22,6 +23,7 @@ const validBudget = (v) => v == null || (typeof v === "number" && Number.isFinit
 function fail(res, err, route, label) {
   if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
   if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
+  if (err instanceof ForbiddenError) return res.status(403).json({ error: err.message });
   console.error(`${route} failed:`, err);
   return res.status(500).json({ error: `Falha ao ${label}.` });
 }
@@ -42,6 +44,8 @@ export function registerShoppingRoutes(app, { requireAuth }) {
     if (!LIST_KINDS.includes(b.kind)) return res.status(400).json({ error: "Tipo de lista inválido." });
     if (!filled(b.name)) return res.status(400).json({ error: "Nome obrigatório." });
     if (!validBudget(b.budget)) return res.status(400).json({ error: "Orçamento inválido." });
+    if (b.householdId != null && !validId(b.householdId)) return res.status(400).json({ error: "Casa inválida." });
+    if (b.householdId && b.id.startsWith("default-")) return res.status(400).json({ error: "Id inválido." });
     try {
       const created = await createShoppingList(req.userEmail, { ...b, name: b.name.trim() });
       res.status(created ? 201 : 200).json({ ok: true, id: b.id, created });
@@ -71,6 +75,19 @@ export function registerShoppingRoutes(app, { requireAuth }) {
       res.json({ ok: true });
     } catch (err) {
       fail(res, err, "PATCH /api/shopping/lists/:id", "salvar a lista");
+    }
+  });
+
+  /* Compartilhar com uma casa (householdId) ou tornar pessoal (null). A
+     resposta traz de onde a lista saiu, para o "Desfazer". */
+  app.post("/api/shopping/lists/:id/share", requireAuth, async (req, res) => {
+    const { householdId } = req.body || {};
+    if (householdId != null && !validId(householdId)) return res.status(400).json({ error: "Casa inválida." });
+    try {
+      const out = await shareShoppingList(req.userEmail, req.params.id, householdId || null);
+      res.json({ ok: true, ...out });
+    } catch (err) {
+      fail(res, err, "POST /api/shopping/lists/:id/share", "compartilhar a lista");
     }
   });
 

@@ -75,6 +75,21 @@ export const store = {
     request(`/api/shopping/lists/${encodeURIComponent(fromId)}/merge`, { method: "POST", body: { intoListId } }),
   checkoutShoppingList: (listId, body) =>
     request(`/api/shopping/lists/${encodeURIComponent(listId)}/checkout`, { method: "POST", body }),
+  /* Compartilhar com uma casa (householdId) ou tornar pessoal (null).
+     Devolve { changed, fromHouseholdId }: o "Desfazer" reenvia o de origem. */
+  shareShoppingList: (id, householdId) =>
+    request(`/api/shopping/lists/${encodeURIComponent(id)}/share`, { method: "POST", body: { householdId } }),
+  /* ---------- casa (fase 3) ---------- */
+  loadHouseholds: async () => {
+    const d = await request("/api/households");
+    return { households: Array.isArray(d.households) ? d.households : [], me: d.me || null };
+  },
+  createHousehold: (house) => request("/api/households", { method: "POST", body: house }),
+  renameHousehold: (id, name) => request(`/api/households/${encodeURIComponent(id)}`, { method: "PATCH", body: { name } }),
+  inviteToHousehold: (id) => request(`/api/households/${encodeURIComponent(id)}/invite`, { method: "POST", body: {} }),
+  joinHousehold: (code) => request("/api/households/join", { method: "POST", body: { code } }),
+  removeHouseholdMember: (id, email) =>
+    request(`/api/households/${encodeURIComponent(id)}/members/${encodeURIComponent(email)}`, { method: "DELETE" }),
   /* Texto livre → itens propostos pela IA ({ items }). Não grava nada. */
   parseShoppingText: (text) => request("/api/shopping/parse", { method: "POST", body: { text } }),
   loadSerasa: async () => {

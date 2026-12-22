@@ -70,6 +70,12 @@ export const isPairingCodeShaped = (code) =>
 export const hashPairingCode = (code) =>
   createHmac("sha256", SESSION_SECRET).update(code).digest("hex");
 
+/* Convite para a casa: mesmo alfabeto e tamanho do pareamento, HMAC com outro
+   prefixo — um código de pareamento nunca vale como convite, nem o contrário. */
+export const INVITE_TTL_MINUTES = 24 * 60;
+export const hashInviteCode = (code) =>
+  createHmac("sha256", SESSION_SECRET).update(`casa:${code}`).digest("hex");
+
 export async function verifyGoogleCredential(credential) {
   if (CLIENT_IDS.length === 0 || !SESSION_SECRET) {
     throw new Error("Autenticação não configurada no servidor.");
