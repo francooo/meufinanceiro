@@ -79,6 +79,11 @@ export const store = {
      Devolve { changed, fromHouseholdId }: o "Desfazer" reenvia o de origem. */
   shareShoppingList: (id, householdId) =>
     request(`/api/shopping/lists/${encodeURIComponent(id)}/share`, { method: "POST", body: { householdId } }),
+  /* Lembretes do celular: `from` é o hoje do aparelho. */
+  loadReminders: async (from) => {
+    const d = await request(`/api/reminders?from=${encodeURIComponent(from)}`);
+    return Array.isArray(d.reminders) ? d.reminders : [];
+  },
   /* ---------- casa (fase 3) ---------- */
   loadHouseholds: async () => {
     const d = await request("/api/households");

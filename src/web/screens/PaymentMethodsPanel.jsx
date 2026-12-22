@@ -34,6 +34,7 @@ function EditRow({ item, onSave, onCancel }) {
   const [name, setName] = useState(item.name);
   const [kind, setKind] = useState(item.kind);
   const [digits, setDigits] = useState(item.lastDigits || "");
+  const [closing, setClosing] = useState(item.closingDay ? String(item.closingDay) : "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const save = async () => {
@@ -41,7 +42,8 @@ function EditRow({ item, onSave, onCancel }) {
     setBusy(true);
     setError("");
     try {
-      await onSave({ name: name.trim(), kind, lastDigits: digits.trim() || null });
+      const day = kind === "card" && closing ? Number(closing) : null;
+      await onSave({ name: name.trim(), kind, lastDigits: digits.trim() || null, closingDay: day });
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -59,13 +61,20 @@ function EditRow({ item, onSave, onCancel }) {
             <TextInput aria-label="Final do cartão" value={digits} onChange={(e) => setDigits(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="Final" inputMode="numeric" />
           </div>
         )}
+        {kind === "card" && (
+          <div className="w-36">
+            <TextInput aria-label="Dia do fechamento" value={closing} onChange={(e) => setClosing(e.target.value.replace(/D/g, "").slice(0, 2))} placeholder="Dia do fechamento" inputMode="numeric" />
+          </div>
+        )}
       </div>
+      {kind === "card" && <p className="text-[13px] text-muted">Com o dia do fechamento, o app do celular avisa 2 dias antes.</p>}
+      {closing && (Number(closing) < 1 || Number(closing) > 31) && <p className="text-[13px] text-coral">Use um dia de 1 a 31.</p>}
       {name.trim() !== item.name && (
         <p className="text-[13px] text-muted">O nome novo passa para todos os gastos, saldos e fechamentos que usam “{item.name}”.</p>
       )}
       {error && <p className="text-[13px] text-coral">{error}</p>}
       <div className="flex gap-2">
-        <Button size="sm" onClick={save} disabled={!name.trim() || busy}>
+        <Button size="sm" onClick={save} disabled={!name.trim() || busy || (closing && (Number(closing) < 1 || Number(closing) > 31))}>
           Salvar
         </Button>
         <Button size="sm" variant="secondary" onClick={onCancel}>
@@ -116,6 +125,7 @@ export default function PaymentMethodsPanel({ registry, onCreate, onUpdate }) {
           <p className="text-[13px] text-muted">
             {PAYMENT_KIND_LABELS[r.kind] || PAYMENT_KIND_LABELS.other}
             {r.lastDigits ? ` · final ${r.lastDigits}` : ""}
+            {r.closingDay ? ` · fecha dia ${r.closingDay}` : ""}
           </p>
         </div>
         {r.archived ? (

@@ -9,6 +9,7 @@ import { store } from "../api/store";
 import { VersionFooter } from "../ui/VersionFooter";
 import PaymentMethodsPanel from "./PaymentMethodsPanel";
 import HouseholdPanel from "./HouseholdPanel";
+import RemindersPanel from "./RemindersPanel";
 import { initialsOf } from "../ui/shell";
 import { useTheme } from "../ui/theme";
 
@@ -100,6 +101,7 @@ export default function SettingsTab({
         onCreate={onCreateMethod}
         onUpdate={onUpdateMethod}
       />
+      <RemindersPanel />
       <HouseholdPanel
         households={houses.households}
         me={houses.me || email}
