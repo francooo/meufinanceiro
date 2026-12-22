@@ -302,6 +302,7 @@ export async function migrate() {
     await migrateShoppingLists(client);
     await migrateReceipts(client);
     await migrateHouseholds(client);
+    await migratePantry(client);
     await runOnce(client, "shopping_qty_v1", backfillShoppingQty);
 
     await client.query("COMMIT");
@@ -425,6 +426,22 @@ async function migrateHouseholds(client) {
       household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
       created_by   TEXT NOT NULL,
       expires_at   TIMESTAMPTZ NOT NULL
+    );
+  `);
+}
+
+/* Despensa (fase 6): so as correcoes da pessoa ("acabou", "ainda tenho"),
+   uma por produto e por dono (a pessoa ou "casa:<id>"). O resto e calculado
+   das notas e das listas a cada leitura (pantry-core.js). */
+async function migratePantry(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS pantry_marks (
+      owner       TEXT NOT NULL,
+      product_key TEXT NOT NULL,
+      kind        TEXT NOT NULL,
+      marked_on   TEXT NOT NULL,
+      marked_by   TEXT DEFAULT NULL,
+      PRIMARY KEY (owner, product_key)
     );
   `);
 }
@@ -908,6 +925,8 @@ export async function deleteUserData(email) {
     const { rows: houses } = await client.query("SELECT household_id FROM household_members WHERE user_email = $1", [u]);
     for (const h of houses) await leaveHouseholdIn(client, u, h.household_id, { keepLists: false });
     await client.query("UPDATE shopping_items SET added_by = NULL WHERE added_by = $1", [u]);
+    await client.query("DELETE FROM pantry_marks WHERE owner = $1", [u]);
+    await client.query("UPDATE pantry_marks SET marked_by = NULL WHERE marked_by = $1", [u]);
     await client.query("DELETE FROM household_invites WHERE created_by = $1", [u]);
     await client.query("DELETE FROM receipt_items WHERE user_email = $1", [u]);
     await client.query("DELETE FROM receipts WHERE user_email = $1", [u]);
@@ -1643,6 +1662,63 @@ export async function checkoutShoppingList(email, listId, opts) {
   return { count: items.length, total, expenseCreated };
 }
 
+/* ---------- despensa (fase 6) ---------- */
+
+/* Fontes de cada despensa que a pessoa enxerga: a pessoal (notas dela + itens
+   comprados nas listas pessoais) e uma por casa (itens comprados nas listas da
+   casa, por qualquer morador). As notas ficam so na pessoal: sao financas de
+   cada um. */
+export async function getPantrySources(email) {
+  const u = normalizeEmail(email);
+  const owners = await principalsOf(pool, u);
+  const [{ rows: receiptRows }, { rows: listRows }, { rows: markRows }, { rows: houseRows }] = await Promise.all([
+    pool.query(
+      `SELECT ri.name, r.issued_on AS date FROM receipt_items ri
+       JOIN receipts r ON r.user_email = ri.user_email AND r.id = ri.receipt_id
+       WHERE ri.user_email = $1 AND r.issued_on >= to_char(now() - interval '400 days', 'YYYY-MM-DD')`,
+      [u]
+    ),
+    pool.query(
+      `SELECT user_email AS owner, title, done_at AS "doneAt" FROM shopping_items
+       WHERE user_email = ANY($1::text[])`,
+      [owners]
+    ),
+    pool.query(`SELECT owner, product_key AS key, kind, marked_on AS date FROM pantry_marks WHERE owner = ANY($1::text[])`, [owners]),
+    pool.query(
+      `SELECT h.id, h.name FROM household_members m JOIN households h ON h.id = m.household_id
+       WHERE m.user_email = $1 ORDER BY h.created_at, h.id`,
+      [u]
+    ),
+  ]);
+  const pantries = [{ householdId: null, name: "Minha despensa", owner: u }, ...houseRows.map((h) => ({ householdId: h.id, name: h.name, owner: housePrincipal(h.id) }))];
+  return pantries.map((p) => ({
+    householdId: p.householdId,
+    name: p.name,
+    purchases: [
+      ...(p.householdId ? [] : receiptRows.map((r) => ({ name: r.name, date: r.date, source: "receipt" }))),
+      ...listRows.filter((r) => r.owner === p.owner && r.doneAt).map((r) => ({ name: r.title, date: r.doneAt, source: "list" })),
+    ],
+    pending: listRows.filter((r) => r.owner === p.owner && !r.doneAt).map((r) => r.title),
+    marks: markRows.filter((m) => m.owner === p.owner),
+  }));
+}
+
+/* Marca "acabou" / "ainda tenho" (kind null apaga). Na casa, so morador. */
+export async function setPantryMark(email, householdId, key, kind, date) {
+  const u = normalizeEmail(email);
+  if (householdId) await requireMember(pool, u, householdId);
+  const owner = householdId ? housePrincipal(householdId) : u;
+  if (!kind) {
+    await pool.query("DELETE FROM pantry_marks WHERE owner = $1 AND product_key = $2", [owner, key]);
+    return;
+  }
+  await pool.query(
+    `INSERT INTO pantry_marks (owner, product_key, kind, marked_on, marked_by) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (owner, product_key) DO UPDATE SET kind = EXCLUDED.kind, marked_on = EXCLUDED.marked_on, marked_by = EXCLUDED.marked_by`,
+    [owner, key, kind, date, u]
+  );
+}
+
 /* ---------- casas ---------- */
 
 export class ForbiddenError extends Error {}
@@ -1771,6 +1847,7 @@ async function leaveHouseholdIn(client, u, householdId, { keepLists }) {
     } else {
       await client.query("DELETE FROM shopping_items WHERE user_email = $1", [principal]);
       await client.query("DELETE FROM shopping_lists WHERE user_email = $1", [principal]);
+      await client.query("DELETE FROM pantry_marks WHERE owner = $1", [principal]);
     }
     await client.query("DELETE FROM households WHERE id = $1", [householdId]);
     return { dissolved: true };
