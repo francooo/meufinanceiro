@@ -84,6 +84,12 @@ export const store = {
     const d = await request(`/api/reminders?from=${encodeURIComponent(from)}`);
     return Array.isArray(d.reminders) ? d.reminders : [];
   },
+  /* Despensa (fase 6): `today` é o hoje do aparelho. */
+  loadPantry: async (today) => {
+    const d = await request(`/api/pantry?today=${encodeURIComponent(today)}`);
+    return Array.isArray(d.pantries) ? d.pantries : [];
+  },
+  pantryMark: (body) => request("/api/pantry/marks", { method: "POST", body }),
   /* ---------- casa (fase 3) ---------- */
   loadHouseholds: async () => {
     const d = await request("/api/households");

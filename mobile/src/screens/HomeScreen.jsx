@@ -32,6 +32,7 @@ import ChecklistTab from "./ChecklistTab";
 import ShoppingTab from "./ShoppingTab";
 import ReceiptsScreen from "./ReceiptsScreen";
 import PricesScreen from "./PricesScreen";
+import PantryScreen from "./PantryScreen";
 import ParceladosTab from "./ParceladosTab";
 import SettingsTab from "./SettingsTab";
 import CardModal, { BalanceModal } from "../modals/CardModal";
@@ -947,6 +948,7 @@ export default function HomeScreen({ email, onSignOut }) {
      `receiptsVersion` recarrega o raio-X da visão geral. */
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const [pricesOpen, setPricesOpen] = useState(false);
+  const [pantryOpen, setPantryOpen] = useState(false);
   const [receiptsVersion, setReceiptsVersion] = useState(0);
   const afterReceiptChange = async (changedMonth, expenseTouched, title) => {
     setReceiptsVersion((v) => v + 1);
@@ -1045,6 +1047,7 @@ export default function HomeScreen({ email, onSignOut }) {
       receiptsVersion={receiptsVersion}
       onOpenReceipts={guard(() => setReceiptsOpen(true))}
       onOpenPrices={() => setPricesOpen(true)}
+      onOpenPantry={() => setPantryOpen(true)}
     />
   ) : tab === "gastos" ? (
     <GastosTab
@@ -1140,6 +1143,7 @@ export default function HomeScreen({ email, onSignOut }) {
       onCheckout={checkoutShopping}
       onOpenReceipts={() => setReceiptsOpen(true)}
       onOpenPrices={() => setPricesOpen(true)}
+      onOpenPantry={() => setPantryOpen(true)}
       households={houses.households}
       me={houses.me || email}
     />
@@ -1301,6 +1305,12 @@ export default function HomeScreen({ email, onSignOut }) {
         onDelete={deleteReceipt}
       />
       <PricesScreen visible={pricesOpen} onClose={() => setPricesOpen(false)} />
+      <PantryScreen
+        visible={pantryOpen}
+        onClose={() => setPantryOpen(false)}
+        lists={shopping.shop.lists}
+        onAddToList={guard((listId, item) => shopping.createItem(listId, item))}
+      />
 
       <ConfirmModal visible={!!confirming} item={confirming?.item} onCancel={() => setConfirming(null)} onConfirm={() => removeEntry()} />
 

@@ -81,7 +81,7 @@ const ItemRow = memo(function ItemRow({ item, kind, addedBy, onToggleDone, onMor
 });
 
 export default function ShoppingTab({
-  kind, shop, actions, month, paymentMethods, guard, editable, showUndo, onCheckout, onOpenReceipts, onOpenPrices,
+  kind, shop, actions, month, paymentMethods, guard, editable, showUndo, onCheckout, onOpenReceipts, onOpenPrices, onOpenPantry,
   selecting, isSelected, onToggleSelect, households, me,
 }) {
   const { colors } = useTheme();
@@ -238,6 +238,9 @@ export default function ShoppingTab({
         </View>
         <View className="flex-1">
           <Button label="Preços" icon={Tags} variant="secondary" size="sm" full onPress={onOpenPrices} />
+        </View>
+        <View className="flex-1">
+          <Button label="Despensa" icon={Archive} variant="secondary" size="sm" full onPress={onOpenPantry} />
         </View>
       </View>
 

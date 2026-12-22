@@ -24,6 +24,7 @@ import { Desejos } from "./src/web/screens/Listas.jsx";
 import Compras from "./src/web/screens/Compras.jsx";
 import Notas from "./src/web/screens/Notas.jsx";
 import Precos from "./src/web/screens/Precos.jsx";
+import Despensa from "./src/web/screens/Despensa.jsx";
 import RaioX from "./src/web/screens/RaioX.jsx";
 import { useShopping } from "./src/web/lib/useShopping.js";
 import { useHouseholds } from "./src/web/lib/households.js";
@@ -62,7 +63,7 @@ const SECTIONS = [
   { id: "dividas", label: "Dívidas", icon: BarChart3, tabs: [["serasa", "Dívidas"]] },
   /* Mercado e Farmácia são um módulo próprio (listas, Modo Mercado, compra que
      vira gasto), fora de Listas. */
-  { id: "mercado", label: "Mercado", icon: ShoppingCart, tabs: [["mercado", "Mercado"], ["farmacia", "Farmácia"], ["notas", "Notas fiscais"], ["precos", "Preços"]] },
+  { id: "mercado", label: "Mercado", icon: ShoppingCart, tabs: [["mercado", "Mercado"], ["farmacia", "Farmácia"], ["notas", "Notas fiscais"], ["precos", "Preços"], ["despensa", "Despensa"]] },
   { id: "listas", label: "Desejos", icon: Heart, tabs: [["desejos", "Desejos"]] },
 ];
 const SETTINGS_SECTION = { id: "config", label: "Configurações", icon: Settings, tabs: [["config", "Configurações"]] };
@@ -1373,6 +1374,8 @@ export default function App() {
             )}
 
             {tab === "precos" && <Precos />}
+
+            {tab === "despensa" && <Despensa lists={shopping.shop.lists} onAddToList={(listId, item) => shopping.createItem(listId, item)} />}
 
             {(tab === "mercado" || tab === "farmacia") && (
               <Compras

@@ -19,6 +19,7 @@ import {
 import { registerAssistantRoutes } from "./assistant.js";
 import { registerShoppingRoutes } from "./shopping.js";
 import { registerHouseholdRoutes } from "./households.js";
+import { registerPantryRoutes } from "./pantry.js";
 import { buildReminders, addDays, REMINDER_WINDOW_DAYS } from "./reminders-core.js";
 import { registerReceiptRoutes } from "./receipts.js";
 
@@ -566,6 +567,7 @@ createRoute("/api/shopping", {
 /* Listas de compras: escrita por item, mover, juntar e finalizar compra. */
 registerShoppingRoutes(app, { requireAuth });
 registerHouseholdRoutes(app, { requireAuth, rateLimit });
+registerPantryRoutes(app, { requireAuth });
 
 /* Notas fiscais por foto e histórico de preços. */
 registerReceiptRoutes(app, { requireAuth });

@@ -472,3 +472,21 @@ test("nota fiscal: soma × total, itens da lista e forma de pagamento", () => {
   assert.equal(pctLabel(2.5), "+2,5%");
   assert.equal(pctLabel(-1), "-1%");
 });
+
+test("despensa: textos do status e lista de destino", async () => {
+  const { pantryStatusLabel, pantryDetail, pantryTargetList } = await import("../src/core/pantry.js");
+  assert.equal(pantryStatusLabel({ status: "soon", daysLeft: 1 }), "Acaba em ~1 dia");
+  assert.equal(pantryStatusLabel({ status: "ok", daysLeft: 9 }), "Acaba em ~9 dias");
+  assert.equal(pantryStatusLabel({ status: "out", mark: null }), "Deve ter acabado");
+  assert.equal(pantryStatusLabel({ status: "out", mark: "out" }), "Acabou");
+  assert.equal(pantryStatusLabel({ status: "new" }), "Comprado 1 vez");
+  assert.match(pantryDetail({ cycleDays: 30, lastBought: "2026-12-01" }, (d) => d), /a cada ~30 dias · última compra em 2026-12-01/);
+  const lists = [
+    { id: "x", kind: "farmacia", householdId: "h1" },
+    { id: "y", kind: "mercado", householdId: "h1", archivedAt: "2026-12-01" },
+    { id: "z", kind: "mercado", householdId: "h1" },
+  ];
+  assert.equal(pantryTargetList(lists, null), "default-mercado");
+  assert.equal(pantryTargetList(lists, "h1"), "z");
+  assert.equal(pantryTargetList(lists, "h2"), null);
+});

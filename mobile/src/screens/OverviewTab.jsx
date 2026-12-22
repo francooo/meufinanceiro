@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Circle, Path } from "react-native-svg";
-import { ArrowDown, ArrowUp, HandCoins, Landmark, PieChart, History, ReceiptText, Sparkles, Tags, Wallet } from "lucide-react-native";
+import { Archive, ArrowDown, ArrowUp, HandCoins, Landmark, PieChart, History, ReceiptText, Sparkles, Tags, Wallet } from "lucide-react-native";
 import { Touchable } from "../ui/Touchable";
 import { fmt, formatDayMonth, formatRelativeTime } from "../core/format";
 import { buildByCat, buildRecentItems, totalOf } from "../core/group";
@@ -366,7 +366,7 @@ function WelcomeCard({ onNewIncome, onNewExpense }) {
 
 /* Atalho para nota fiscal e preços: antes só existiam em Mais › Mercado,
    e quem procurava na tela inicial não achava. */
-function MarketShortcutCard({ onOpenReceipts, onOpenPrices, onGo }) {
+function MarketShortcutCard({ onOpenReceipts, onOpenPrices, onOpenPantry, onGo }) {
   return (
     <Panel>
       <SectionTitle action={<LinkAction label="Ver listas" onPress={() => onGo("mercado")} />}>Mercado</SectionTitle>
@@ -377,12 +377,15 @@ function MarketShortcutCard({ onOpenReceipts, onOpenPrices, onGo }) {
         <View className="flex-1">
           <Button label="Preços" icon={Tags} variant="secondary" size="sm" full onPress={onOpenPrices} />
         </View>
+        <View className="flex-1">
+          <Button label="Despensa" icon={Archive} variant="secondary" size="sm" full onPress={onOpenPantry} />
+        </View>
       </View>
     </Panel>
   );
 }
 
-export default function OverviewTab({ expenses, incomes, wallet, onWalletChange, wallets, onEditItem, onGo, welcome, onNewIncome, onNewExpense, month, receiptsVersion, onOpenReceipts, onOpenPrices }) {
+export default function OverviewTab({ expenses, incomes, wallet, onWalletChange, wallets, onEditItem, onGo, welcome, onNewIncome, onNewExpense, month, receiptsVersion, onOpenReceipts, onOpenPrices, onOpenPantry }) {
   const sobra = wallets[wallet].recebido - wallets[wallet].gasto;
   return (
     <View className="gap-3.5">
@@ -391,7 +394,7 @@ export default function OverviewTab({ expenses, incomes, wallet, onWalletChange,
       <SobraCard wallet={wallet} onWalletChange={onWalletChange} wallets={wallets} />
       <UpcomingCard expenses={expenses} incomes={incomes} onGo={onGo} onEditItem={onEditItem} />
       <SpendingCard expenses={expenses} onGo={onGo} />
-      <MarketShortcutCard onOpenReceipts={onOpenReceipts} onOpenPrices={onOpenPrices} onGo={onGo} />
+      <MarketShortcutCard onOpenReceipts={onOpenReceipts} onOpenPrices={onOpenPrices} onOpenPantry={onOpenPantry} onGo={onGo} />
       <RaioXCard month={month} totalGastos={totalOf(expenses)} version={receiptsVersion} onOpenReceipts={onOpenReceipts} />
       <RecentCard expenses={expenses} incomes={incomes} onEditItem={onEditItem} onGo={onGo} />
     </View>
