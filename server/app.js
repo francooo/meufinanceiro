@@ -9,7 +9,7 @@ import {
   consumePairingCode, ensureUser, deleteUserData, hitRateLimit, normalizeEmail, NotFoundError,
   MAX_ITEMS, MAX_ID_LENGTH, createExpenseItem, createIncomeItem, createWishItem, createShoppingItem,
   syncMonth, getInstallments, updateInstallmentsFrom, deleteInstallmentsFrom,
-  getPaymentMethodRegistry, createPaymentMethod, updatePaymentMethod, ConflictError, PAYMENT_KINDS,
+  getPaymentMethodRegistry, createPaymentMethod, updatePaymentMethod, ConflictError, PAYMENT_KINDS, getReminderSources,
 } from "./db.js";
 import {
   verifyGoogleCredential, signSession, setSessionCookie, clearSessionCookie, getSessionEmail, requireAuth,
@@ -19,6 +19,7 @@ import {
 import { registerAssistantRoutes } from "./assistant.js";
 import { registerShoppingRoutes } from "./shopping.js";
 import { registerHouseholdRoutes } from "./households.js";
+import { buildReminders, addDays, REMINDER_WINDOW_DAYS } from "./reminders-core.js";
 import { registerReceiptRoutes } from "./receipts.js";
 
 const MONTH_RE = /^\d{4}-\d{2}$/;
@@ -274,15 +275,17 @@ app.get("/api/payment-methods", requireAuth, async (req, res) => {
 });
 
 const paymentName = (v) => typeof v === "string" && v.trim().length > 0 && v.trim().length <= 60;
+const validClosingDay = (v) => v === undefined || v === null || (Number.isInteger(v) && v >= 1 && v <= 31);
 
 app.post("/api/payment-methods", requireAuth, async (req, res) => {
-  const { id, name, kind, lastDigits } = req.body || {};
+  const { id, name, kind, lastDigits, closingDay } = req.body || {};
   if (!paymentName(name) || (id != null && (typeof id !== "string" || id.length > MAX_ID_LENGTH))) {
     return res.status(400).json({ error: "Dê um nome à forma de pagamento (até 60 caracteres)." });
   }
   if (kind != null && !PAYMENT_KINDS.includes(kind)) return res.status(400).json({ error: "Tipo inválido." });
+  if (!validClosingDay(closingDay)) return res.status(400).json({ error: "Dia de fechamento inválido (1 a 31)." });
   try {
-    const newId = await createPaymentMethod(req.userEmail, { id, name, kind, lastDigits });
+    const newId = await createPaymentMethod(req.userEmail, { id, name, kind, lastDigits, closingDay });
     res.status(201).json({ ok: true, id: newId });
   } catch (err) {
     if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
@@ -292,18 +295,32 @@ app.post("/api/payment-methods", requireAuth, async (req, res) => {
 });
 
 app.put("/api/payment-methods/:id", requireAuth, async (req, res) => {
-  const { name, kind, lastDigits, archived } = req.body || {};
+  const { name, kind, lastDigits, archived, closingDay } = req.body || {};
   if (name !== undefined && !paymentName(name)) return res.status(400).json({ error: "Nome inválido (até 60 caracteres)." });
+  if (!validClosingDay(closingDay)) return res.status(400).json({ error: "Dia de fechamento inválido (1 a 31)." });
   if (kind !== undefined && !PAYMENT_KINDS.includes(kind)) return res.status(400).json({ error: "Tipo inválido." });
   if (archived !== undefined && typeof archived !== "boolean") return res.status(400).json({ error: "Pedido inválido." });
   try {
-    await updatePaymentMethod(req.userEmail, req.params.id, { name, kind, lastDigits, archived });
+    await updatePaymentMethod(req.userEmail, req.params.id, { name, kind, lastDigits, archived, closingDay });
     res.json({ ok: true });
   } catch (err) {
     if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
     if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
     console.error("PUT /api/payment-methods failed:", err);
     res.status(500).json({ error: "Falha ao atualizar a forma de pagamento." });
+  }
+});
+
+/* Lembretes do celular. `from` é o "hoje" do aparelho (o fuso é o da pessoa). */
+app.get("/api/reminders", requireAuth, async (req, res) => {
+  const from = String(req.query.from || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return res.status(400).json({ error: "Data inválida. Use AAAA-MM-DD." });
+  try {
+    const { bills, cards } = await getReminderSources(req.userEmail, from, addDays(from, REMINDER_WINDOW_DAYS));
+    res.json({ reminders: buildReminders({ from, bills, cards }) });
+  } catch (err) {
+    console.error("GET /api/reminders failed:", err);
+    res.status(500).json({ error: "Falha ao carregar os lembretes." });
   }
 });
 

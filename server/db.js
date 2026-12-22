@@ -296,6 +296,8 @@ export async function migrate() {
       );
     `);
     await client.query("CREATE UNIQUE INDEX IF NOT EXISTS payment_methods_user_name_idx ON payment_methods (user_email, lower(name))");
+    /* Dia de fechamento do cartao (1-31), para o lembrete do celular. */
+    await client.query("ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS closing_day INTEGER DEFAULT NULL");
     await runOnce(client, "payment_methods_v1", seedPaymentMethods);
     await migrateShoppingLists(client);
     await migrateReceipts(client);
@@ -535,7 +537,7 @@ export class ConflictError extends Error {}
 
 export async function getPaymentMethodRegistry(email) {
   const { rows } = await pool.query(
-    `SELECT id, name, kind, last_digits AS "lastDigits", archived_at IS NOT NULL AS archived
+    `SELECT id, name, kind, last_digits AS "lastDigits", closing_day AS "closingDay", archived_at IS NOT NULL AS archived
        FROM payment_methods WHERE user_email = $1
       ORDER BY archived_at IS NOT NULL, order_index NULLS LAST, lower(name)`,
     [normalizeEmail(email)]
@@ -545,7 +547,9 @@ export async function getPaymentMethodRegistry(email) {
 
 /* Cria uma forma. O mesmo nome (sem diferenciar maiusculas) arquivado volta a
    valer; ativo e conflito. */
-export async function createPaymentMethod(email, { id, name, kind, lastDigits }) {
+const closingDayOf = (v) => (Number.isInteger(v) && v >= 1 && v <= 31 ? v : null);
+
+export async function createPaymentMethod(email, { id, name, kind, lastDigits, closingDay }) {
   const u = normalizeEmail(email);
   const clean = cut(String(name || "").trim(), T.short);
   return inTransaction(async (client) => {
@@ -562,8 +566,8 @@ export async function createPaymentMethod(email, { id, name, kind, lastDigits })
     const { rows: max } = await client.query("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM payment_methods WHERE user_email = $1", [u]);
     const newId = id || randomUUID();
     await client.query(
-      `INSERT INTO payment_methods (user_email, id, name, kind, last_digits, order_index) VALUES ($1, $2, $3, $4, $5, $6)`,
-      [u, newId, clean, PAYMENT_KINDS.includes(kind) ? kind : guessPaymentKind(clean), lastDigitsOf(lastDigits), max[0].n]
+      `INSERT INTO payment_methods (user_email, id, name, kind, last_digits, order_index, closing_day) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [u, newId, clean, PAYMENT_KINDS.includes(kind) ? kind : guessPaymentKind(clean), lastDigitsOf(lastDigits), max[0].n, closingDayOf(closingDay)]
     );
     return newId;
   });
@@ -571,7 +575,7 @@ export async function createPaymentMethod(email, { id, name, kind, lastDigits })
 
 /* Renomeia, troca o tipo, o final do cartao ou arquiva. Renomear leva o nome
    novo para os gastos, os saldos de cartao e os fechamentos que usavam o antigo. */
-export async function updatePaymentMethod(email, id, { name, kind, lastDigits, archived }) {
+export async function updatePaymentMethod(email, id, { name, kind, lastDigits, archived, closingDay }) {
   const u = normalizeEmail(email);
   return inTransaction(async (client) => {
     await lockUser(client, u);
@@ -595,6 +599,9 @@ export async function updatePaymentMethod(email, id, { name, kind, lastDigits, a
     }
     if (lastDigits !== undefined) {
       await client.query("UPDATE payment_methods SET last_digits = $3 WHERE user_email = $1 AND id = $2", [u, id, lastDigitsOf(lastDigits)]);
+    }
+    if (closingDay !== undefined) {
+      await client.query("UPDATE payment_methods SET closing_day = $3 WHERE user_email = $1 AND id = $2", [u, id, closingDayOf(closingDay)]);
     }
     if (typeof archived === "boolean") {
       await client.query(
@@ -1096,6 +1103,25 @@ export async function getPaymentMethods(email) {
 }
 
 export class NotFoundError extends Error {}
+
+/* Fontes dos lembretes: contas nao pagas com vencimento na janela e os
+   cartoes ativos com dia de fechamento. A regra fica em reminders-core.js. */
+export async function getReminderSources(email, from, to) {
+  const u = normalizeEmail(email);
+  const [{ rows: bills }, { rows: cards }] = await Promise.all([
+    pool.query(
+      `SELECT description, value, due_date AS "dueDate" FROM expenses
+       WHERE user_email = $1 AND paid_at IS NULL AND due_date >= $2 AND due_date <= $3`,
+      [u, from, to]
+    ),
+    pool.query(
+      `SELECT name, closing_day AS "closingDay" FROM payment_methods
+       WHERE user_email = $1 AND archived_at IS NULL AND kind = 'card' AND closing_day IS NOT NULL`,
+      [u]
+    ),
+  ]);
+  return { bills: bills.map((b) => ({ ...b, value: Number(b.value) })), cards };
+}
 
 export async function moveExpenseToMonth(email, id, targetMonth) {
   const u = normalizeEmail(email);

@@ -46,6 +46,7 @@ import { useAssistantChat } from "../hooks/useAssistantChat";
 import { useAutoUpdate } from "../hooks/useAutoUpdate";
 import { useShopping } from "../hooks/useShopping";
 import { useHouseholds } from "../hooks/useHouseholds";
+import { syncSavedReminders } from "../notifications/reminders";
 import { defaultListId, itemTotal } from "../core/shopping";
 
 export default function HomeScreen({ email, onSignOut }) {
@@ -241,6 +242,18 @@ export default function HomeScreen({ email, onSignOut }) {
      colecao inteira, entao a web pode ter sobrescrito o mes enquanto o app
      estava fechado — partir de dado fresco estreita bastante essa janela. Se as
      colecoes globais ainda nao sincronizaram (abriu offline), tenta de novo. */
+  /* Lembretes: reagendados ao abrir o app e ao voltar a ele, com os dados do
+     servidor (conta paga sai da lista). Falha não trava nada: os avisos já
+     agendados continuam e o painel Lembretes mostra o erro ao ser aberto. */
+  useEffect(() => {
+    const resync = () => syncSavedReminders().catch((err) => console.warn("lembretes:", err?.message));
+    resync();
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") resync();
+    });
+    return () => sub.remove();
+  }, []);
+
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => {
       if (s !== "active") return;

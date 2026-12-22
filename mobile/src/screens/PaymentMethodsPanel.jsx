@@ -22,17 +22,24 @@ function MethodSheet({ item, onClose, onSave }) {
   const [name, setName] = useState(item?.name || "");
   const [kind, setKind] = useState(item?.kind || "card");
   const [digits, setDigits] = useState(item?.lastDigits || "");
+  const [closing, setClosing] = useState(item?.closingDay ? String(item.closingDay) : "");
+  const closingBad = closing !== "" && (Number(closing) < 1 || Number(closing) > 31);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const trimmed = name.trim();
   const renamed = !!item && trimmed !== "" && trimmed !== item.name;
 
   const save = async () => {
-    if (!trimmed || busy) return;
+    if (!trimmed || busy || closingBad) return;
     setBusy(true);
     setError("");
     try {
-      await onSave({ name: trimmed, kind, lastDigits: kind === "card" ? digits.trim() || null : null });
+      await onSave({
+        name: trimmed,
+        kind,
+        lastDigits: kind === "card" ? digits.trim() || null : null,
+        closingDay: kind === "card" && closing ? Number(closing) : null,
+      });
       onClose();
     } catch (err) {
       /* 409 (nome repetido) e qualquer outra falha aparecem aqui, com a
@@ -48,7 +55,7 @@ function MethodSheet({ item, onClose, onSave }) {
       title={item ? "Editar forma de pagamento" : "Nova forma de pagamento"}
       onClose={busy ? () => {} : onClose}
       onSave={save}
-      canSave={!!trimmed && !busy}
+      canSave={!!trimmed && !busy && !closingBad}
       saveLabel={busy ? "Salvando…" : item ? "Salvar alterações" : "Adicionar"}
     >
       <Field label="Nome" error={error || undefined}>
@@ -66,6 +73,14 @@ function MethodSheet({ item, onClose, onSave }) {
         <Field label="Final do cartão" optional>
           <TextField value={digits} onChangeText={(t) => setDigits(t.replace(/\D/g, "").slice(0, 4))} placeholder="Ex.: 4821" keyboardType="number-pad" maxLength={4} />
         </Field>
+      ) : null}
+      {kind === "card" ? (
+        <Field label="Dia do fechamento" optional error={closingBad ? "Use um dia de 1 a 31." : undefined}>
+          <TextField value={closing} onChangeText={(t) => setClosing(t.replace(/\D/g, "").slice(0, 2))} placeholder="Ex.: 5" keyboardType="number-pad" maxLength={2} />
+        </Field>
+      ) : null}
+      {kind === "card" ? (
+        <Text className="font-brand text-[13px] text-muted leading-5 -mt-2">Com o dia do fechamento, o lembrete avisa 2 dias antes.</Text>
       ) : null}
     </Sheet>
   );
@@ -100,6 +115,7 @@ export default function PaymentMethodsPanel({ registry, error, onRetry, onCreate
         <Text className="font-brand text-[12px] text-muted">
           {PAYMENT_KIND_LABELS[r.kind] || PAYMENT_KIND_LABELS.other}
           {r.lastDigits ? ` · final ${r.lastDigits}` : ""}
+          {r.closingDay ? ` · fecha dia ${r.closingDay}` : ""}
         </Text>
       </View>
       {r.archived ? (
