@@ -26,6 +26,8 @@ import Notas from "./src/web/screens/Notas.jsx";
 import Precos from "./src/web/screens/Precos.jsx";
 import RaioX from "./src/web/screens/RaioX.jsx";
 import { useShopping } from "./src/web/lib/useShopping.js";
+import { useHouseholds } from "./src/web/lib/households.js";
+import HouseholdPanel from "./src/web/screens/HouseholdPanel.jsx";
 import { defaultListId, itemTotal } from "./src/web/lib/shopping.js";
 import Parcelados from "./src/web/screens/Parcelados.jsx";
 import PaymentMethodsPanel from "./src/web/screens/PaymentMethodsPanel.jsx";
@@ -312,6 +314,17 @@ export default function App() {
   /* Mercado e Farmácia: várias listas, gravação por item (lib/useShopping.js).
      Erro vira aviso na tela e as listas recarregam do servidor. */
   const shopping = useShopping({ onError: (message) => showToast(message, null) });
+  const houses = useHouseholds({ onListsChanged: shopping.load });
+  const housesLoad = houses.load;
+  const shoppingRefresh = shopping.refresh;
+  /* Aba de volta ao foco: alguém da casa pode ter mexido nas listas. */
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") shoppingRefresh().catch((err) => console.warn("recarregar listas:", err.message));
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [shoppingRefresh]);
   const [serasa, setSerasa] = useState([]);
   const [cards, setCards] = useState([]);
   // Fechamento de cartão é preso ao mês (como expenses), não global.
@@ -322,6 +335,11 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [tab, setTab] = useState("overview");
+  /* Casas: carregadas ao abrir Configurações ou as listas. A falha fica em
+     houses.error e aparece no painel Casa com "Tentar novamente". */
+  useEffect(() => {
+    if (tab === "config" || tab === "mercado" || tab === "farmacia") housesLoad().catch((err) => console.warn("casas:", err.message));
+  }, [tab, housesLoad]);
   const [modal, setModal] = useState(null); // {mode:'expense'|'income'|'wish'|'mercado'|'farmacia', item|null}
   const [confirmState, setConfirmState] = useState(null); // {kind, payload}
   const [scopeState, setScopeState] = useState(null); // parcela: {kind: "edit"|"delete", item, data?, changes?}
@@ -1366,6 +1384,8 @@ export default function App() {
                 paymentMethods={allPaymentMethods(extraPaymentMethods)}
                 showToast={showToast}
                 {...selectionProps(tab)}
+                households={houses.households}
+                me={houses.me || email}
               />
             )}
 
@@ -1378,6 +1398,7 @@ export default function App() {
                   onLogout={handleLogout}
                   onDeleteAccount={deleteAccount}
                   paymentPanel={<PaymentMethodsPanel registry={paymentRegistry} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} />}
+                  householdPanel={<HouseholdPanel houses={houses} />}
                 />
               </>
             )}
@@ -2055,7 +2076,7 @@ function DeleteAccountDialog({ email, onClose, onConfirm }) {
   );
 }
 
-function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel }) {
+function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel, householdPanel }) {
   const [deleting, setDeleting] = useState(false);
   return (
     <div className="grid gap-4 max-w-3xl">
@@ -2072,6 +2093,7 @@ function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPane
         </div>
       </Panel>
       {paymentPanel}
+      {householdPanel}
       <Panel>
         <h2 className="font-display font-semibold text-[22px] mb-1 text-heading">Celular</h2>
         <p className="text-sm text-muted mb-4">Gere um código para entrar no app do celular sem precisar do login do Google.</p>

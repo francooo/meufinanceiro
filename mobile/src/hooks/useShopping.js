@@ -25,6 +25,9 @@ const today = () => {
 export function useShopping({ track }) {
   const [shop, setShopState] = useState(EMPTY);
   const shopRef = useRef(EMPTY);
+  /* Escritas em voo: a recarga periódica das listas da casa espera elas
+     terminarem, senão mostraria por um instante o estado de antes do toque. */
+  const pendingRef = useRef(0);
   const setShop = useCallback((fn) => {
     setShopState((prev) => {
       const next = typeof fn === "function" ? fn(prev) : fn;
@@ -45,18 +48,31 @@ export function useShopping({ track }) {
     if (c && Array.isArray(c.lists) && Array.isArray(c.items)) setShop(c);
   }, [setShop]);
 
+  /* Recarga silenciosa (lista da casa aberta, app de volta do segundo plano):
+     pula se há escrita em voo. Lança em falha; quem chama decide o aviso. */
+  const refresh = useCallback(async () => {
+    if (pendingRef.current > 0) return null;
+    const data = await store.loadShopping();
+    if (pendingRef.current > 0) return null;
+    setShop(data);
+    return data;
+  }, [setShop]);
+
   /* Uma escrita: muda a tela, chama o servidor, e em falha avisa e recarrega.
      Devolve a resposta do servidor, ou lança (quem chama pode querer saber). */
   const write = useCallback(
     async (failTitle, local, remote) => {
       if (local) setShop(local);
+      pendingRef.current += 1;
       const p = remote();
       track(p);
       try {
         const out = await p;
+        pendingRef.current -= 1;
         writeCache("shopping-v2", shopRef.current);
         return out;
       } catch (err) {
+        pendingRef.current -= 1;
         if (err?.message !== "unauthorized") Alert.alert(failTitle, err?.message || "Tente de novo.");
         /* A recarga também pode falhar (sem rede): aí o Alert acima já contou
            o problema, e o "Erro" do cabeçalho continua aceso. */
@@ -133,6 +149,15 @@ export function useShopping({ track }) {
     ).then(() => list);
   };
 
+  /* Compartilhar com uma casa ou tornar pessoal (house = null). A lista e os
+     itens trocam de dono no servidor; aqui só muda o selo da lista. */
+  const shareList = (id, house) =>
+    write(
+      "Não foi possível compartilhar a lista",
+      patchList(id, { householdId: house?.id ?? null, householdName: house?.name ?? null }),
+      () => store.shareShoppingList(id, house?.id ?? null)
+    );
+
   const updateList = (id, changes) => {
     const local = { ...changes };
     if ("archived" in changes) {
@@ -170,7 +195,7 @@ export function useShopping({ track }) {
   };
 
   return {
-    shop, load, hydrateFromCache, createItem, updateItem, deleteItem, toggleCart, toggleDone, setShelfPrice,
+    shop, load, refresh, hydrateFromCache, shareList, createItem, updateItem, deleteItem, toggleCart, toggleDone, setShelfPrice,
     moveItems, undoMove, createList, updateList, mergeLists, undoMerge, checkout, defaultListId,
   };
 }

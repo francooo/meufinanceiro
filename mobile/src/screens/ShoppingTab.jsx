@@ -3,11 +3,15 @@
 
    Toda escrita é por item (hooks/useShopping.js). O item pendente aparece todo
    mês; o comprado aparece só no mês em que foi comprado (wishesForMonth), como
-   antes. Mover e juntar têm "Desfazer" no aviso de baixo. */
-import { memo, useMemo, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+   antes. Mover e juntar têm "Desfazer" no aviso de baixo.
+
+   Casa (fase 3): uma lista compartilhada mostra o selo da casa e quem
+   adicionou cada item, e recarrega sozinha a cada 15 s enquanto está aberta
+   (sem websocket: outra pessoa pode estar marcando itens no mercado). */
+import { memo, useEffect, useMemo, useState } from "react";
+import { Alert, ScrollView, Text, View } from "react-native";
 import {
-  Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Info, ListPlus, Merge, MoreHorizontal as MoreIcon, Pencil,
+  Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Home, Info, ListPlus, Merge, MoreHorizontal as MoreIcon, Pencil,
   Pill, Plus, ReceiptText, ShoppingBasket, ShoppingCart, Sparkles, Tags, Trash2,
 } from "lucide-react-native";
 import { Touchable } from "../ui/Touchable";
@@ -30,7 +34,11 @@ const KIND = {
   farmacia: { title: "Farmácia", subtitle: "Remédios e itens de cuidado", icon: Pill, rowIcon: Pill },
 };
 
-const ItemRow = memo(function ItemRow({ item, kind, onToggleDone, onMore, selected, onToggleSelect }) {
+const SHARE_POLL_MS = 15000;
+const PERSONAL = "__pessoal__";
+const firstName = (name, email) => (name ? name.split(" ")[0] : String(email || "").split("@")[0]);
+
+const ItemRow = memo(function ItemRow({ item, kind, addedBy, onToggleDone, onMore, selected, onToggleSelect }) {
   const { colors } = useTheme();
   const done = !!item.doneAt;
   const extra = [formatQty(item.qty, item.unit, item.quantity), item.brand, formatSize(item.sizeValue, item.sizeUnit)].filter(Boolean).join(" · ");
@@ -57,6 +65,7 @@ const ItemRow = memo(function ItemRow({ item, kind, onToggleDone, onMore, select
         ) : item.note ? (
           <Text className="font-brand text-[12px] text-muted" numberOfLines={1}>{item.note}</Text>
         ) : null}
+        {addedBy ? <Text className="font-brand text-[11px] text-muted" numberOfLines={1}>por {addedBy}</Text> : null}
         {per && !done ? (
           <Text className="font-brand text-[11px] text-muted" style={NUM}>{fmt(per.value)} por {per.per}</Text>
         ) : null}
@@ -73,7 +82,7 @@ const ItemRow = memo(function ItemRow({ item, kind, onToggleDone, onMore, select
 
 export default function ShoppingTab({
   kind, shop, actions, month, paymentMethods, guard, editable, showUndo, onCheckout, onOpenReceipts, onOpenPrices,
-  selecting, isSelected, onToggleSelect,
+  selecting, isSelected, onToggleSelect, households, me,
 }) {
   const { colors } = useTheme();
   const cfg = KIND[kind];
@@ -98,6 +107,18 @@ export default function ShoppingTab({
   const [parseOpen, setParseOpen] = useState(false);
   const [marketOpen, setMarketOpen] = useState(false);
 
+  /* Lista da casa aberta: recarrega de tempos em tempos. A falha não vira
+     Alert a cada 15 s; o próximo ciclo tenta de novo e escrever avisa. */
+  const sharedWith = active?.householdId || null;
+  const refresh = actions.refresh;
+  useEffect(() => {
+    if (!sharedWith) return undefined;
+    const t = setInterval(() => {
+      refresh().catch((err) => console.warn("recarregar lista da casa:", err?.message));
+    }, SHARE_POLL_MS);
+    return () => clearInterval(t);
+  }, [sharedWith, refresh]);
+
   /* Erros de escrita já viraram Alert e recarga no useShopping; aqui só não
      deixamos a promessa rejeitada solta. */
   const fire = (p) => p.catch((err) => console.warn("compras:", err?.message));
@@ -107,7 +128,10 @@ export default function ShoppingTab({
     () =>
       [...listsOfKind(shop.lists, "mercado"), ...listsOfKind(shop.lists, "farmacia")]
         .filter((l) => l.id !== listId)
-        .map((l) => ({ value: l.id, label: l.kind === kind ? l.name : `${l.name} (${KIND[l.kind].title})` })),
+        .map((l) => {
+          const label = l.kind === kind ? l.name : `${l.name} (${KIND[l.kind].title})`;
+          return { value: l.id, label: l.householdName ? `${label} · ${l.householdName}` : label };
+        }),
     [shop.lists, listId, kind]
   );
   const nameOf = (id) => shop.lists.find((l) => l.id === id)?.name || "outra lista";
@@ -151,6 +175,37 @@ export default function ShoppingTab({
     }
   };
 
+  /* Destinos de compartilhar: as casas (menos a atual) e, se já é da casa,
+     voltar a ser só da pessoa. */
+  const shareTargets = useMemo(() => {
+    const opts = (households || []).filter((h) => h.id !== sharedWith).map((h) => ({ value: h.id, label: h.name }));
+    if (sharedWith) opts.push({ value: PERSONAL, label: "Só minha (tirar da casa)" });
+    return opts;
+  }, [households, sharedWith]);
+
+  const shareTo = async (value) => {
+    const id = listId;
+    const before = sharedWith ? { id: sharedWith, name: active.householdName } : null;
+    const house = value === PERSONAL ? null : (households || []).find((h) => h.id === value);
+    await actions.shareList(id, house);
+    showUndo(house ? `Lista compartilhada com ${house.name}` : "A lista agora é só sua", () => fire(actions.shareList(id, before)));
+  };
+
+  const shareMenu = () => {
+    if (isDefaultList(listId)) {
+      Alert.alert(
+        "Lista padrão é pessoal",
+        "Crie uma lista nova, compartilhe com a casa e mova os itens para ela (selecione os itens e toque em Mover)."
+      );
+      return;
+    }
+    if (shareTargets.length === 0) {
+      Alert.alert("Nenhuma casa ainda", "Crie uma casa ou entre com um código em Mais › Ajustes › Casa.");
+      return;
+    }
+    setPicker({ mode: "share" });
+  };
+
   const archive = async () => {
     const id = listId;
     await actions.updateList(id, { archived: true });
@@ -163,6 +218,7 @@ export default function ShoppingTab({
       <ItemRow
         item={it}
         kind={kind}
+        addedBy={sharedWith && it.addedBy && it.addedBy !== me ? firstName(it.addedByName, it.addedBy) : null}
         onToggleDone={guard(() => fire(actions.toggleDone(it, doneDateFor(month))))}
         onMore={selecting ? undefined : () => setRowMenu(it)}
         selected={isSelected ? isSelected(it.id) : false}
@@ -189,12 +245,20 @@ export default function ShoppingTab({
       <View className="flex-row items-center gap-2">
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} style={{ flex: 1 }}>
           {lists.map((l) => (
-            <FilterChip key={l.id} label={l.name} active={l.id === listId} chevron={false} onPress={() => setActiveId(l.id)} />
+            <FilterChip key={l.id} icon={l.householdId ? Home : undefined} label={l.name} active={l.id === listId} chevron={false} onPress={() => setActiveId(l.id)} />
           ))}
           <FilterChip icon={ListPlus} label="Nova lista" chevron={false} onPress={guard(() => setListModal({ list: null }))} />
         </ScrollView>
         {active ? <IconButton icon={MoreIcon} label={`Opções da lista ${active.name}`} onPress={guard(() => setListMenu(true))} boxed /> : null}
       </View>
+      {sharedWith ? (
+        <View className="flex-row items-center gap-1.5 -mt-1">
+          <Home size={14} color={colors.positive} strokeWidth={STROKE} />
+          <Text className="font-brand text-[12px] text-muted flex-1" numberOfLines={1}>
+            Compartilhada com {active.householdName} · atualiza sozinha
+          </Text>
+        </View>
+      ) : null}
 
       {selecting ? (
         <>
@@ -308,6 +372,7 @@ export default function ShoppingTab({
           active
             ? [
                 { label: "Renomear e orçamento", icon: Pencil, onPress: () => setListModal({ list: active }) },
+                { label: sharedWith ? "Compartilhamento" : "Compartilhar com a casa", icon: Home, onPress: shareMenu },
                 targets.length ? { label: "Juntar com outra lista", icon: Merge, onPress: () => setPicker({ mode: "merge" }) } : null,
                 !isDefaultList(active.id) ? { label: "Arquivar lista", icon: Archive, onPress: () => fire(archive()) } : null,
               ]
@@ -317,14 +382,15 @@ export default function ShoppingTab({
 
       <OptionSheet
         visible={!!picker}
-        title={picker?.mode === "merge" ? `Juntar “${active?.name}” em…` : "Mover para…"}
-        options={targets}
+        title={picker?.mode === "merge" ? `Juntar “${active?.name}” em…` : picker?.mode === "share" ? `Compartilhar “${active?.name}” com…` : "Mover para…"}
+        options={picker?.mode === "share" ? shareTargets : targets}
         value={null}
         onClose={() => setPicker(null)}
         onSelect={(toId) => {
           const p = picker;
           setPicker(null);
           if (p?.mode === "merge") fire(mergeInto(toId));
+          else if (p?.mode === "share") fire(shareTo(toId));
           else if (p?.ids?.length) fire(moveTo(p.ids, toId));
         }}
       />

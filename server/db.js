@@ -299,6 +299,7 @@ export async function migrate() {
     await runOnce(client, "payment_methods_v1", seedPaymentMethods);
     await migrateShoppingLists(client);
     await migrateReceipts(client);
+    await migrateHouseholds(client);
     await runOnce(client, "shopping_qty_v1", backfillShoppingQty);
 
     await client.query("COMMIT");
@@ -390,6 +391,40 @@ async function migrateShoppingLists(client) {
   }
   await client.query("UPDATE shopping_items SET list_id = 'default-' || list_type WHERE list_id IS NULL");
   await client.query("CREATE INDEX IF NOT EXISTS shopping_items_user_listid_idx ON shopping_items (user_email, list_id)");
+}
+
+/* Casa (fase 3): moradores e listas compartilhadas. Uma lista da casa tem
+   como dono a propria casa ("casa:<id>" em user_email), e nao quem a criou:
+   quem sai perde o acesso e a lista continua com os outros moradores. As
+   financas (gastos, ganhos, cartoes, notas) continuam individuais. */
+async function migrateHouseholds(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS households (
+      id         TEXT PRIMARY KEY,
+      name       TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS household_members (
+      household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      user_email   TEXT NOT NULL,
+      role         TEXT NOT NULL DEFAULT 'member',
+      joined_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (household_id, user_email)
+    );
+  `);
+  await client.query("CREATE INDEX IF NOT EXISTS household_members_user_idx ON household_members (user_email)");
+  /* Convite: so o HMAC do codigo, uso unico, como no pareamento do celular. */
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS household_invites (
+      code_hash    TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      created_by   TEXT NOT NULL,
+      expires_at   TIMESTAMPTZ NOT NULL
+    );
+  `);
 }
 
 /* "5 kg" no texto livre vira quantidade e unidade; o resto fica como esta. */
@@ -861,6 +896,12 @@ export async function deleteUserData(email) {
     await client.query("DELETE FROM installment_skips WHERE user_email = $1", [u]);
     await client.query("DELETE FROM payment_methods WHERE user_email = $1", [u]);
     await client.query("DELETE FROM shopping_lists WHERE user_email = $1", [u]);
+    /* Casas: sai de todas (a ultima pessoa a sair leva a casa junto) e o
+       e-mail some do "quem adicionou" dos itens que ficam com os outros. */
+    const { rows: houses } = await client.query("SELECT household_id FROM household_members WHERE user_email = $1", [u]);
+    for (const h of houses) await leaveHouseholdIn(client, u, h.household_id, { keepLists: false });
+    await client.query("UPDATE shopping_items SET added_by = NULL WHERE added_by = $1", [u]);
+    await client.query("DELETE FROM household_invites WHERE created_by = $1", [u]);
     await client.query("DELETE FROM receipt_items WHERE user_email = $1", [u]);
     await client.query("DELETE FROM receipts WHERE user_email = $1", [u]);
     await client.query("DELETE FROM pairing_codes WHERE lower(email) = $1", [u]);
@@ -1300,62 +1341,140 @@ export function replaceShoppingList(email, listType, items) {
   });
 }
 
+/* ---------- donos das listas: a pessoa e as casas dela ---------- */
+
+export const housePrincipal = (householdId) => `casa:${householdId}`;
+const householdOfOwner = (owner) => (String(owner).startsWith("casa:") ? String(owner).slice(5) : null);
+
+/* Todos os donos cujas listas a pessoa enxerga: ela mesma e cada casa em que
+   mora. Toda leitura e escrita de lista passa por aqui. */
+async function principalsOf(q, u) {
+  const { rows } = await q.query("SELECT household_id FROM household_members WHERE user_email = $1", [u]);
+  return [u, ...rows.map((r) => housePrincipal(r.household_id))];
+}
+
+/* A lista pelo id, entre os donos que a pessoa enxerga. O id vem do cliente,
+   entao um id repetido entre a pessoa e uma casa e possivel (as listas padrao,
+   por exemplo, so existem como pessoais): a pessoa vence. */
+async function listOf(q, u, id) {
+  const owners = await principalsOf(q, u);
+  const { rows } = await q.query(
+    `SELECT user_email AS owner, id, kind, name, archived_at FROM shopping_lists
+     WHERE user_email = ANY($1::text[]) AND id = $2
+     ORDER BY (user_email = $3) DESC LIMIT 1`,
+    [owners, id, u]
+  );
+  return rows[0] || null;
+}
+
+async function itemOwner(q, u, id) {
+  const owners = await principalsOf(q, u);
+  const { rows } = await q.query(
+    `SELECT user_email AS owner FROM shopping_items WHERE user_email = ANY($1::text[]) AND id = $2
+     ORDER BY (user_email = $3) DESC LIMIT 1`,
+    [owners, id, u]
+  );
+  return rows[0]?.owner || null;
+}
+
+async function requireMember(q, u, householdId) {
+  const { rows } = await q.query(
+    "SELECT role FROM household_members WHERE household_id = $1 AND user_email = $2",
+    [householdId, u]
+  );
+  if (!rows[0]) throw new NotFoundError("Casa não encontrada.");
+  return rows[0].role;
+}
+
 export async function getShoppingLists(email) {
   const u = normalizeEmail(email);
   await ensureDefaultLists(pool, u);
+  const owners = await principalsOf(pool, u);
   const { rows } = await pool.query(
-    `SELECT id, kind, name, budget, order_index AS "order", archived_at AS "archivedAt"
-     FROM shopping_lists WHERE user_email = $1
-     ORDER BY kind, order_index NULLS LAST, created_at, name`,
-    [u]
+    `SELECT l.id, l.kind, l.name, l.budget, l.order_index AS "order", l.archived_at AS "archivedAt",
+            h.id AS "householdId", h.name AS "householdName"
+     FROM shopping_lists l
+     LEFT JOIN households h ON l.user_email = 'casa:' || h.id
+     WHERE l.user_email = ANY($1::text[])
+     ORDER BY l.kind, (h.id IS NOT NULL), l.order_index NULLS LAST, l.created_at, l.name`,
+    [owners]
   );
   return rows.map((r) => ({ ...r, budget: numOrNull(r.budget) }));
 }
 
+/* "Quem adicionou" so interessa nas listas da casa; o nome vem da conta. */
 export async function getShoppingItems(email) {
   const u = normalizeEmail(email);
+  const owners = await principalsOf(pool, u);
   const { rows } = await pool.query(
-    `SELECT ${SHOP_ITEM_COLUMNS} FROM shopping_items WHERE user_email = $1
+    `SELECT ${SHOP_ITEM_COLUMNS}, (SELECT name FROM users WHERE users.email = shopping_items.added_by) AS "addedByName"
+     FROM shopping_items WHERE user_email = ANY($1::text[])
      ORDER BY (done_at IS NULL) DESC, order_index NULLS LAST, title`,
-    [u]
+    [owners]
   );
   return rows.map(shopRow);
 }
 
+/* Com householdId a lista ja nasce da casa (a pessoa precisa morar nela). */
 export async function createShoppingList(email, l) {
+  const u = normalizeEmail(email);
+  let owner = u;
+  if (l.householdId) {
+    await requireMember(pool, u, l.householdId);
+    owner = housePrincipal(l.householdId);
+  }
   const { rowCount } = await pool.query(
     `INSERT INTO shopping_lists (user_email, id, kind, name, budget, order_index)
      VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_email, id) DO NOTHING`,
-    [normalizeEmail(email), l.id, l.kind, cut(l.name, T.short), l.budget ?? null, l.order ?? null]
+    [owner, l.id, l.kind, cut(l.name, T.short), l.budget ?? null, l.order ?? null]
   );
   return rowCount > 0;
-}
-
-async function listOf(q, u, id) {
-  const { rows } = await q.query("SELECT id, kind, archived_at FROM shopping_lists WHERE user_email = $1 AND id = $2", [u, id]);
-  return rows[0] || null;
 }
 
 /* PATCH de lista: so os campos enviados mudam. */
 export async function updateShoppingList(email, id, patch) {
   const u = normalizeEmail(email);
+  const list = await listOf(pool, u, id);
+  if (!list) throw new NotFoundError("Lista não encontrada.");
   const sets = [];
-  const vals = [u, id];
+  const vals = [list.owner, id];
   const add = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
   if ("name" in patch) add("name", cut(patch.name, T.short));
   if ("budget" in patch) add("budget", patch.budget);
   if ("order" in patch) add("order_index", patch.order);
   if ("archived" in patch) add("archived_at", patch.archived ? new Date().toISOString().slice(0, 10) : null);
-  if (sets.length === 0) {
-    if (!(await listOf(pool, u, id))) throw new NotFoundError("Lista não encontrada.");
-    return;
-  }
+  if (sets.length === 0) return;
   const { rowCount } = await pool.query(`UPDATE shopping_lists SET ${sets.join(", ")} WHERE user_email = $1 AND id = $2`, vals);
   if (rowCount === 0) throw new NotFoundError("Lista não encontrada.");
 }
 
+/* Compartilhar (householdId) ou tornar pessoal (null): a lista e os itens
+   trocam de dono numa transacao. As listas padrao continuam pessoais: o app
+   antigo grava nelas pela rota da colecao inteira. Desfazer = chamar de novo
+   com o householdId devolvido. */
+export async function shareShoppingList(email, id, householdId) {
+  const u = normalizeEmail(email);
+  if (String(id).startsWith("default-")) {
+    throw new ConflictError("As listas padrão continuam pessoais. Crie uma lista para a casa e mova os itens para ela.");
+  }
+  return inTransaction(async (client) => {
+    const list = await listOf(client, u, id);
+    if (!list) throw new NotFoundError("Lista não encontrada.");
+    if (householdId) await requireMember(client, u, householdId);
+    const target = householdId ? housePrincipal(householdId) : u;
+    const fromHouseholdId = householdOfOwner(list.owner);
+    if (target === list.owner) return { changed: false, fromHouseholdId };
+    const { rowCount: taken } = await client.query("SELECT 1 FROM shopping_lists WHERE user_email = $1 AND id = $2", [target, id]);
+    if (taken) throw new ConflictError("Já existe uma lista com esse id no destino.");
+    await client.query("UPDATE shopping_lists SET user_email = $3 WHERE user_email = $1 AND id = $2", [list.owner, id, target]);
+    await client.query("UPDATE shopping_items SET user_email = $3 WHERE user_email = $1 AND list_id = $2", [list.owner, id, target]);
+    return { changed: true, fromHouseholdId };
+  });
+}
+
 /* Item novo numa lista nomeada. Mesmo idioma das outras criacoes: id do
-   cliente e ON CONFLICT DO NOTHING (reenviar nao duplica). */
+   cliente e ON CONFLICT DO NOTHING (reenviar nao duplica). O item fica com o
+   dono da lista (a casa, se for compartilhada) e added_by guarda quem foi. */
 export async function createListItem(email, it) {
   const u = normalizeEmail(email);
   const list = await listOf(pool, u, it.listId);
@@ -1363,11 +1482,11 @@ export async function createListItem(email, it) {
   const { rowCount } = await pool.query(
     `INSERT INTO shopping_items (user_email, id, list_type, list_id, title, value, note, qty, unit, brand, size_value, size_unit,
                                  shelf_price, order_index, added_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $1)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
      ON CONFLICT (user_email, id) DO NOTHING`,
-    [u, it.id, list.kind, list.id, cut(it.title, T.title), it.value ?? 0, cut(it.note, T.note), it.qty ?? null,
+    [list.owner, it.id, list.kind, list.id, cut(it.title, T.title), it.value ?? 0, cut(it.note, T.note), it.qty ?? null,
       it.qty != null ? it.unit || "un" : null, it.brand ?? null, it.sizeValue ?? null, it.sizeValue != null ? it.sizeUnit : null,
-      it.shelfPrice ?? null, it.order ?? null]
+      it.shelfPrice ?? null, it.order ?? null, u]
   );
   return rowCount > 0;
 }
@@ -1381,8 +1500,10 @@ const ITEM_PATCH_COLUMNS = {
    enviada em `date`, para marcar comprado num mes passado). */
 export async function updateListItem(email, id, patch) {
   const u = normalizeEmail(email);
+  const owner = await itemOwner(pool, u, id);
+  if (!owner) throw new NotFoundError("Item não encontrado.");
   const sets = [];
-  const vals = [u, id];
+  const vals = [owner, id];
   const add = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
   for (const [k, col] of Object.entries(ITEM_PATCH_COLUMNS)) {
     if (!(k in patch)) continue;
@@ -1404,27 +1525,32 @@ export async function updateListItem(email, id, patch) {
 }
 
 export async function deleteListItem(email, id) {
-  const { rowCount } = await pool.query("DELETE FROM shopping_items WHERE user_email = $1 AND id = $2", [normalizeEmail(email), id]);
+  const u = normalizeEmail(email);
+  const owner = await itemOwner(pool, u, id);
+  if (!owner) return false;
+  const { rowCount } = await pool.query("DELETE FROM shopping_items WHERE user_email = $1 AND id = $2", [owner, id]);
   return rowCount > 0;
 }
 
-/* Move itens para outra lista. Devolve de onde cada um saiu: e com isso que o
-   "Desfazer" do app manda cada item de volta. */
+/* Move itens para outra lista, inclusive entre a lista pessoal e a da casa
+   (o item troca de dono junto). Devolve de onde cada um saiu: e com isso que
+   o "Desfazer" do app manda cada item de volta. */
 async function moveItemsIn(client, u, ids, toListId) {
   const target = await listOf(client, u, toListId);
   if (!target) throw new NotFoundError("Lista não encontrada.");
+  const owners = await principalsOf(client, u);
   const { rows } = await client.query(
-    `SELECT id, list_id FROM shopping_items WHERE user_email = $1 AND id = ANY($2::text[])`,
-    [u, ids]
+    `SELECT user_email AS owner, id, list_id FROM shopping_items WHERE user_email = ANY($1::text[]) AND id = ANY($2::text[])`,
+    [owners, ids]
   );
-  const moved = rows.filter((r) => r.list_id !== toListId).map((r) => ({ id: r.id, fromListId: r.list_id }));
-  if (moved.length) {
+  const moving = rows.filter((r) => r.list_id !== toListId || r.owner !== target.owner);
+  for (const r of moving) {
     await client.query(
-      "UPDATE shopping_items SET list_id = $3, list_type = $4 WHERE user_email = $1 AND id = ANY($2::text[])",
-      [u, moved.map((m) => m.id), toListId, target.kind]
+      "UPDATE shopping_items SET user_email = $3, list_id = $4, list_type = $5 WHERE user_email = $1 AND id = $2",
+      [r.owner, r.id, target.owner, toListId, target.kind]
     );
   }
-  return moved;
+  return moving.map((r) => ({ id: r.id, fromListId: r.list_id }));
 }
 
 export async function moveListItems(email, ids, toListId) {
@@ -1440,11 +1566,11 @@ export async function mergeShoppingLists(email, fromId, intoId) {
   return inTransaction(async (client) => {
     const from = await listOf(client, u, fromId);
     if (!from) throw new NotFoundError("Lista não encontrada.");
-    const { rows } = await client.query("SELECT id FROM shopping_items WHERE user_email = $1 AND list_id = $2", [u, fromId]);
+    const { rows } = await client.query("SELECT id FROM shopping_items WHERE user_email = $1 AND list_id = $2", [from.owner, fromId]);
     const moved = await moveItemsIn(client, u, rows.map((r) => r.id), intoId);
     const archived = !fromId.startsWith("default-");
     if (archived) {
-      await client.query("UPDATE shopping_lists SET archived_at = $3 WHERE user_email = $1 AND id = $2", [u, fromId, new Date().toISOString().slice(0, 10)]);
+      await client.query("UPDATE shopping_lists SET archived_at = $3 WHERE user_email = $1 AND id = $2", [from.owner, fromId, new Date().toISOString().slice(0, 10)]);
     }
     return { moved, archived };
   });
@@ -1453,7 +1579,8 @@ export async function mergeShoppingLists(email, fromId, intoId) {
 /* Finalizar compra: os itens no carrinho viram comprados na data dada, e (se
    pedido) o total vira UM gasto do mes. O total e calculado aqui (regra de
    negocio), pela mesma conta que o app mostra. Reenviar com o mesmo expenseId
-   nao duplica o gasto; os itens ja marcados nao contam de novo. */
+   nao duplica o gasto; os itens ja marcados nao contam de novo. Numa lista da
+   casa, o gasto vai para quem finalizou: as financas sao de cada um. */
 export async function checkoutShoppingList(email, listId, opts) {
   const u = normalizeEmail(email);
   const list = await listOf(pool, u, listId);
@@ -1461,16 +1588,15 @@ export async function checkoutShoppingList(email, listId, opts) {
   const { rows } = await pool.query(
     `SELECT ${SHOP_ITEM_COLUMNS} FROM shopping_items
      WHERE user_email = $1 AND list_id = $2 AND in_cart_at IS NOT NULL AND done_at IS NULL`,
-    [u, listId]
+    [list.owner, listId]
   );
   const items = rows.map(shopRow);
   const total = sumItems(items);
 
   let expenseCreated = false;
   if (opts.createExpense && items.length > 0) {
-    const name = list.id.startsWith("default-") ? DEFAULT_LIST_NAME[list.kind] : null;
-    const { rows: named } = await pool.query("SELECT name FROM shopping_lists WHERE user_email = $1 AND id = $2", [u, listId]);
-    const label = opts.store || named[0]?.name || name || "Compras";
+    const fallback = list.id.startsWith("default-") ? DEFAULT_LIST_NAME[list.kind] : null;
+    const label = opts.store || list.name || fallback || "Compras";
     expenseCreated = await createExpenseItem(u, opts.month, {
       id: opts.expenseId,
       description: label,
@@ -1485,10 +1611,168 @@ export async function checkoutShoppingList(email, listId, opts) {
     await pool.query(
       `UPDATE shopping_items SET done_at = $3, in_cart_at = NULL
        WHERE user_email = $1 AND id = ANY($2::text[])`,
-      [u, items.map((i) => i.id), opts.date]
+      [list.owner, items.map((i) => i.id), opts.date]
     );
   }
   return { count: items.length, total, expenseCreated };
+}
+
+/* ---------- casas ---------- */
+
+export class ForbiddenError extends Error {}
+
+const MAX_HOUSEHOLDS_PER_USER = 10;
+const MAX_MEMBERS = 20;
+
+/* As casas da pessoa, com os moradores. Nome e e-mail de cada morador so
+   aparecem para quem mora na mesma casa. */
+export async function getHouseholds(email) {
+  const u = normalizeEmail(email);
+  const { rows } = await pool.query(
+    `SELECT h.id, h.name, me.role AS "myRole", m.user_email AS email, m.role, users.name AS "memberName"
+     FROM household_members me
+     JOIN households h ON h.id = me.household_id
+     JOIN household_members m ON m.household_id = h.id
+     LEFT JOIN users ON users.email = m.user_email
+     WHERE me.user_email = $1
+     ORDER BY h.created_at, h.id, (m.role = 'owner') DESC, m.joined_at`,
+    [u]
+  );
+  const byId = new Map();
+  for (const r of rows) {
+    if (!byId.has(r.id)) byId.set(r.id, { id: r.id, name: r.name, myRole: r.myRole, members: [] });
+    byId.get(r.id).members.push({ email: r.email, name: r.memberName, role: r.role });
+  }
+  return [...byId.values()];
+}
+
+/* Id do cliente. Repetir o pedido nao cria outra casa; um id que ja e de
+   outra pessoa e conflito (nunca vira entrada na casa alheia). */
+export async function createHousehold(email, { id, name }) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows: mine } = await client.query("SELECT COUNT(*)::int AS n FROM household_members WHERE user_email = $1", [u]);
+    const { rowCount } = await client.query(
+      "INSERT INTO households (id, name, created_by) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
+      [id, cut(name, T.short), u]
+    );
+    if (rowCount === 0) {
+      const { rows } = await client.query("SELECT created_by FROM households WHERE id = $1", [id]);
+      if (rows[0]?.created_by !== u) throw new ConflictError("Não foi possível criar a casa. Tente de novo.");
+      return false;
+    }
+    if (mine[0].n >= MAX_HOUSEHOLDS_PER_USER) throw new ConflictError(`Limite de ${MAX_HOUSEHOLDS_PER_USER} casas por pessoa.`);
+    await client.query("INSERT INTO household_members (household_id, user_email, role) VALUES ($1, $2, 'owner')", [id, u]);
+    return true;
+  });
+}
+
+export async function renameHousehold(email, id, name) {
+  const u = normalizeEmail(email);
+  const role = await requireMember(pool, u, id);
+  if (role !== "owner") throw new ForbiddenError("Só quem administra a casa pode renomeá-la.");
+  await pool.query("UPDATE households SET name = $2 WHERE id = $1", [id, cut(name, T.short)]);
+}
+
+/* Um convite vivo por casa e por quem convidou; os vencidos sao varridos
+   aqui mesmo, como no pareamento. */
+export async function createHouseholdInvite(email, householdId, codeHash, ttlMinutes) {
+  const u = normalizeEmail(email);
+  const role = await requireMember(pool, u, householdId);
+  if (role !== "owner") throw new ForbiddenError("Só quem administra a casa pode convidar.");
+  return inTransaction(async (client) => {
+    await client.query(
+      "DELETE FROM household_invites WHERE expires_at <= now() OR (household_id = $1 AND created_by = $2)",
+      [householdId, u]
+    );
+    const { rows } = await client.query(
+      `INSERT INTO household_invites (code_hash, household_id, created_by, expires_at)
+       VALUES ($1, $2, $3, now() + ($4::int * interval '1 minute')) RETURNING expires_at`,
+      [codeHash, householdId, u, ttlMinutes]
+    );
+    return { expiresAt: rows[0].expires_at.getTime() };
+  });
+}
+
+/* DELETE ... RETURNING: uso unico sem corrida entre instancias. Devolve o id
+   da casa, ou null para codigo errado, vencido ou ja usado (uma resposta so). */
+export async function joinHousehold(email, codeHash) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    const { rows } = await client.query(
+      "DELETE FROM household_invites WHERE code_hash = $1 AND expires_at > now() RETURNING household_id",
+      [codeHash]
+    );
+    const householdId = rows[0]?.household_id;
+    if (!householdId) return null;
+    const { rowCount: already } = await client.query(
+      "SELECT 1 FROM household_members WHERE household_id = $1 AND user_email = $2", [householdId, u]
+    );
+    if (already) return householdId;
+    const { rows: mine } = await client.query("SELECT COUNT(*)::int AS n FROM household_members WHERE user_email = $1", [u]);
+    if (mine[0].n >= MAX_HOUSEHOLDS_PER_USER) throw new ConflictError(`Limite de ${MAX_HOUSEHOLDS_PER_USER} casas por pessoa.`);
+    const { rows: members } = await client.query("SELECT COUNT(*)::int AS n FROM household_members WHERE household_id = $1", [householdId]);
+    if (members[0].n >= MAX_MEMBERS) throw new ConflictError(`A casa já tem ${MAX_MEMBERS} moradores.`);
+    await client.query("INSERT INTO household_members (household_id, user_email, role) VALUES ($1, $2, 'member')", [householdId, u]);
+    return householdId;
+  });
+}
+
+/* Sair da casa. Se quem administra sai, o morador mais antigo assume. A
+   ultima pessoa a sair leva as listas da casa de volta para as pessoais
+   (keepLists), ou elas somem junto (exclusao da conta). */
+async function leaveHouseholdIn(client, u, householdId, { keepLists }) {
+  const { rows: gone } = await client.query(
+    "DELETE FROM household_members WHERE household_id = $1 AND user_email = $2 RETURNING role",
+    [householdId, u]
+  );
+  if (!gone[0]) throw new NotFoundError("Casa não encontrada.");
+  const { rows: left } = await client.query(
+    "SELECT user_email, role FROM household_members WHERE household_id = $1 ORDER BY joined_at, user_email",
+    [householdId]
+  );
+  const principal = housePrincipal(householdId);
+  if (left.length === 0) {
+    if (keepLists) {
+      const { rows: clash } = await client.query(
+        "SELECT id FROM shopping_lists WHERE user_email = $1 AND id IN (SELECT id FROM shopping_lists WHERE user_email = $2)",
+        [principal, u]
+      );
+      if (clash.length) throw new ConflictError("Não foi possível trazer as listas da casa de volta. Tente de novo.");
+      await client.query("UPDATE shopping_lists SET user_email = $2 WHERE user_email = $1", [principal, u]);
+      await client.query("UPDATE shopping_items SET user_email = $2 WHERE user_email = $1", [principal, u]);
+    } else {
+      await client.query("DELETE FROM shopping_items WHERE user_email = $1", [principal]);
+      await client.query("DELETE FROM shopping_lists WHERE user_email = $1", [principal]);
+    }
+    await client.query("DELETE FROM households WHERE id = $1", [householdId]);
+    return { dissolved: true };
+  }
+  if (gone[0].role === "owner" && !left.some((m) => m.role === "owner")) {
+    await client.query(
+      "UPDATE household_members SET role = 'owner' WHERE household_id = $1 AND user_email = $2",
+      [householdId, left[0].user_email]
+    );
+  }
+  return { dissolved: false };
+}
+
+/* Sair (o proprio e-mail) ou tirar alguem (so quem administra). */
+export async function removeHouseholdMember(email, householdId, memberEmail) {
+  const u = normalizeEmail(email);
+  const target = normalizeEmail(memberEmail);
+  return inTransaction(async (client) => {
+    const role = await requireMember(client, u, householdId);
+    if (target === u) return leaveHouseholdIn(client, u, householdId, { keepLists: true });
+    if (role !== "owner") throw new ForbiddenError("Só quem administra a casa pode tirar moradores.");
+    const { rowCount } = await client.query(
+      "DELETE FROM household_members WHERE household_id = $1 AND user_email = $2",
+      [householdId, target]
+    );
+    if (rowCount === 0) throw new NotFoundError("Morador não encontrado.");
+    return { dissolved: false };
+  });
 }
 
 export async function getSerasaItems(email) {
@@ -1758,8 +2042,8 @@ export async function createReceipt(email, id, r, opts) {
     if (opts.markDoneIds?.length) {
       await client.query(
         `UPDATE shopping_items SET done_at = $3, in_cart_at = NULL
-         WHERE user_email = $1 AND id = ANY($2::text[]) AND done_at IS NULL`,
-        [u, opts.markDoneIds, r.date]
+         WHERE user_email = ANY($1::text[]) AND id = ANY($2::text[]) AND done_at IS NULL`,
+        [await principalsOf(client, u), opts.markDoneIds, r.date]
       );
     }
     return true;

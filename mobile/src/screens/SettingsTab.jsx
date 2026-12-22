@@ -8,6 +8,7 @@ import { Sheet } from "../ui/Sheet";
 import { store } from "../api/store";
 import { VersionFooter } from "../ui/VersionFooter";
 import PaymentMethodsPanel from "./PaymentMethodsPanel";
+import HouseholdPanel from "./HouseholdPanel";
 import { initialsOf } from "../ui/shell";
 import { useTheme } from "../ui/theme";
 
@@ -66,6 +67,7 @@ export default function SettingsTab({
   onRetryRegistry,
   onCreateMethod,
   onUpdateMethod,
+  houses,
 }) {
   const { prefs, setPref } = useTheme();
   const [deleting, setDeleting] = useState(false);
@@ -97,6 +99,13 @@ export default function SettingsTab({
         onRetry={onRetryRegistry}
         onCreate={onCreateMethod}
         onUpdate={onUpdateMethod}
+      />
+      <HouseholdPanel
+        households={houses.households}
+        me={houses.me || email}
+        error={houses.error}
+        onRetry={() => houses.load().catch((err) => console.warn("casas:", err?.message))}
+        actions={houses}
       />
       <Panel>
         <SectionTitle>Aplicativo</SectionTitle>
