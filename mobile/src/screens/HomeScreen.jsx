@@ -1017,6 +1017,7 @@ export default function HomeScreen({ email, onSignOut }) {
       month={month}
       receiptsVersion={receiptsVersion}
       onOpenReceipts={guard(() => setReceiptsOpen(true))}
+      onOpenPrices={() => setPricesOpen(true)}
     />
   ) : tab === "gastos" ? (
     <GastosTab
