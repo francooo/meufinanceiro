@@ -490,3 +490,40 @@ test("despensa: textos do status e lista de destino", async () => {
   assert.equal(pantryTargetList(lists, "h1"), "z");
   assert.equal(pantryTargetList(lists, "h2"), null);
 });
+
+import { catMeta, serasaCatMeta, categoryOptions, allCategories, isCardsCategory, checkoutCategoryFor, knownCategoryNames, setCategoryRegistry } from "../src/core/catalog.js";
+
+test("categorias: sem cadastro valem as fixas; com cadastro, cor, ordem, arquivadas e papel do cartão", () => {
+  setCategoryRegistry(null);
+  assert.equal(catMeta("Moradia").icon, "Home");
+  assert.equal(isCardsCategory("Cartões / Financeiro"), true);
+  assert.equal(checkoutCategoryFor("farmacia"), "Saúde");
+  assert.equal(allCategories(["Pet"]).at(-1), "Pet");
+
+  setCategoryRegistry([
+    { id: "c1", scope: "expense", name: "Pet", color: "#2F9E44", icon: "PawPrint", archived: false },
+    { id: "default-moradia", scope: "expense", name: "Casa própria", color: "#2E7D6B", icon: "Home", archived: false },
+    { id: "default-cartoes", scope: "expense", name: "Cartões", color: "#D6493B", icon: "CreditCard", archived: false, role: "cards" },
+    { id: "default-casa", scope: "expense", name: "Utilidades", color: "#E8873C", icon: "Lightbulb", archived: false },
+    { id: "default-saude", scope: "expense", name: "Saúde", color: "#C65D7B", icon: "HeartPulse", archived: true },
+    { id: "d1", scope: "debt", name: "Crediário", color: "#7A5AF8", icon: "FileText", archived: false },
+  ]);
+  try {
+    assert.equal(catMeta("Pet").icon, "PawPrint");
+    assert.equal(catMeta("Inexistente").icon, "Tag");
+    assert.equal(serasaCatMeta("Crediário").color, "#7A5AF8");
+    // arquivada fica fora; solta de extra entra; o valor atual entra mesmo arquivado
+    assert.deepEqual(allCategories(["Saúde", "Viagem"]), ["Pet", "Casa própria", "Cartões", "Utilidades", "Viagem"]);
+    assert.ok(categoryOptions("expense", [], "Saúde").some((c) => c.name === "Saúde"));
+    assert.deepEqual(categoryOptions("debt").map((c) => c.name), ["Crediário"]);
+    assert.ok(knownCategoryNames("expense").has("Saúde"));
+    // o cartão segue o papel, não o nome
+    assert.equal(isCardsCategory("Cartões"), true);
+    assert.equal(isCardsCategory("Cartões / Financeiro"), false);
+    // renomeada segue pelo id; arquivada cai na primeira ativa
+    assert.equal(checkoutCategoryFor("mercado"), "Utilidades");
+    assert.equal(checkoutCategoryFor("farmacia"), "Pet");
+  } finally {
+    setCategoryRegistry(null);
+  }
+});

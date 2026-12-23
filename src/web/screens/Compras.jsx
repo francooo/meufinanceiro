@@ -457,6 +457,7 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
       {checkingOut && active && (
         <CheckoutModal
           listName={active.name}
+          kind={active.kind}
           total={cart.inCart}
           count={cart.inCartCount}
           month={month}

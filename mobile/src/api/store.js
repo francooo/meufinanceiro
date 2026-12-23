@@ -34,12 +34,18 @@ export const store = {
     const d = await request("/api/payment-methods");
     return keep("paymentMethods")(Array.isArray(d.methods) ? d.methods : []);
   },
-  /* Categorias de TODOS os meses: sem isto uma categoria personalizada some do
-     seletor no primeiro mes que nao tiver gasto nela. */
+  /* Cadastro de categorias da conta (gastos e dividas) e os nomes ativos.
+     `registry` vem vazio de uma API antiga; ai valem as fixas do catalogo. */
   loadCategories: async () => {
     const d = await request("/api/categories");
-    return keep("categories")(Array.isArray(d.categories) ? d.categories : []);
+    return {
+      names: keep("categories")(Array.isArray(d.categories) ? d.categories : []),
+      registry: keep("categoryRegistry")(Array.isArray(d.registry) ? d.registry : []),
+    };
   },
+  createCategory: (body) => request("/api/categories", { method: "POST", body }),
+  updateCategory: (id, changes) =>
+    request(`/api/categories/${encodeURIComponent(id)}`, { method: "PUT", body: changes }),
   /* Endpoint dedicado e atomico: mover nao cabe no PUT de colecao inteira,
      que so enxerga um mes por vez. */
   moveExpenseToMonth: (id, month) =>

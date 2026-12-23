@@ -4,7 +4,7 @@ import { ScrollView, Text, View } from "react-native";
 import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, Check, ChevronDown, ChevronRight, CreditCard, Flag, Pencil, Plus, ReceiptText, Tag, Trash2, X } from "lucide-react-native";
 import { Touchable } from "../ui/Touchable";
 import { fmt } from "../core/format";
-import { CARTOES_CATEGORY, PAYMENT_METHOD_FALLBACK, allPaymentMethods } from "../core/catalog";
+import { isCardsCategory, PAYMENT_METHOD_FALLBACK, allPaymentMethods } from "../core/catalog";
 import { DateField } from "../ui/fields";
 import { brToIso, isDateInputValid } from "../core/dateinput";
 import { applyGastosFilters, buildGastosGrouped, groupByPaymentMethod } from "../core/gastos";
@@ -235,7 +235,7 @@ export default function GastosTab({
               {isCollapsed ? <ChevronRight size={18} color={colors.muted} strokeWidth={STROKE} /> : <ChevronDown size={18} color={colors.muted} strokeWidth={STROKE} />}
             </Touchable>
 
-            {isCollapsed ? null : g.name === CARTOES_CATEGORY ? (
+            {isCollapsed ? null : isCardsCategory(g.name) ? (
               /* Só "Cartões / Financeiro" sub-agrupa por forma de pagamento, igual à web */
               groupByPaymentMethod(g.items, valueSort).map((pm) => (
                 <View key={pm.name}>

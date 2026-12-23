@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, Check, ChevronDown, CreditCard, Flag, Pencil, Plus, ReceiptText, Repeat, Trash2 } from "lucide-react";
 import { ActionMenu, Button, Checkbox, Chip, EmptyState, IconAction, IconBubble, Meter, PageHeader, Panel, Popover, SelectMenu, StatusPill, Switch } from "../ui/core.jsx";
 import { DateInput } from "../ui/form.jsx";
-import { allPaymentMethods, CARTOES_CATEGORY, groupByPaymentMethod, PAYMENT_METHOD_FALLBACK, paymentMethodMeta, sortByValueSort } from "../lib/catalog.jsx";
+import { allPaymentMethods, isCardsCategory, groupByPaymentMethod, PAYMENT_METHOD_FALLBACK, paymentMethodMeta, sortByValueSort } from "../lib/catalog.jsx";
 import { fmt, formatDayMonth } from "../lib/format.js";
 import { BigAmount, SearchField, SelectionBanner, SummaryLabel, SummaryMeta } from "./shared.jsx";
 
@@ -353,7 +353,7 @@ export default function Gastos({
                 </div>
                 {!isCollapsed && (
                   <div className="px-2 sm:px-4 pb-2">
-                    {g.name === CARTOES_CATEGORY
+                    {isCardsCategory(g.name)
                       ? groupByPaymentMethod(g.items, valueSort).map((pm) => {
                           const pmMeta = paymentMethodMeta(pm.name);
                           const PmIcon = pmMeta.icon;

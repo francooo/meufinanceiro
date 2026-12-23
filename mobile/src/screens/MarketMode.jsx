@@ -187,6 +187,7 @@ export default function MarketMode({ visible, list, items, month, paymentMethods
         <CheckoutSheet
           visible
           listName={list.name}
+          kind={list.kind}
           total={t.inCart}
           count={t.inCartCount}
           month={month}

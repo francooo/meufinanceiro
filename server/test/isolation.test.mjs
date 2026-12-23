@@ -120,7 +120,9 @@ test("isolamento: B nao ve, nao apaga e nao move nada de A", async () => {
   assert.deepEqual(await db.getSerasaItems(B), []);
   assert.deepEqual(await db.getCards(B), []);
   assert.deepEqual(await db.getCardClosings(B, MONTH), []);
-  assert.deepEqual(await db.getCategories(B), []);
+  // B tem só as padrão: a "Viagem" de A não aparece para ele
+  assert.ok(!(await db.getCategories(B)).includes("Viagem"));
+  assert.ok((await db.getCategories(A)).includes("Viagem"));
   assert.deepEqual(await db.getPaymentMethods(B), []);
 
   // B salvando as proprias listas (inclusive vazias) nao apaga as de A

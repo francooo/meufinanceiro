@@ -8,6 +8,7 @@ import { Sheet } from "../ui/Sheet";
 import { store } from "../api/store";
 import { VersionFooter } from "../ui/VersionFooter";
 import PaymentMethodsPanel from "./PaymentMethodsPanel";
+import CategoriesPanel from "./CategoriesPanel";
 import HouseholdPanel from "./HouseholdPanel";
 import RemindersPanel from "./RemindersPanel";
 import { initialsOf } from "../ui/shell";
@@ -68,6 +69,11 @@ export default function SettingsTab({
   onRetryRegistry,
   onCreateMethod,
   onUpdateMethod,
+  categoryRegistry,
+  categoryError,
+  onRetryCategories,
+  onCreateCategory,
+  onUpdateCategory,
   houses,
 }) {
   const { prefs, setPref } = useTheme();
@@ -100,6 +106,13 @@ export default function SettingsTab({
         onRetry={onRetryRegistry}
         onCreate={onCreateMethod}
         onUpdate={onUpdateMethod}
+      />
+      <CategoriesPanel
+        registry={categoryRegistry}
+        error={categoryError}
+        onRetry={onRetryCategories}
+        onCreate={onCreateCategory}
+        onUpdate={onUpdateCategory}
       />
       <RemindersPanel />
       <HouseholdPanel

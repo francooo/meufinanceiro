@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Briefcase, CircleDot, CreditCard, Info, Landmark, Package, Repeat, ShoppingCart, BarChart3, UtensilsCrossed, X } from "lucide-react";
 import { Button, IconBubble, Switch } from "../ui/core.jsx";
 import { CategoryChips, DateInput, Field, Modal, ModalFooter, MoneyInput, MoreOptions, OptionCards, PaymentSelect, Segmented, TextArea, TextInput } from "../ui/form.jsx";
-import { allPaymentMethods, CATS, expensePaymentMethods, FALLBACK, paymentMethodMeta, SERASA_CATS } from "../lib/catalog.jsx";
+import { allPaymentMethods, categoryOptions, expensePaymentMethods, paymentMethodMeta } from "../lib/catalog.jsx";
 import { amountToInput, fmt, formatDateBR, monthLabel, parseAmount, todayISO } from "../lib/format.js";
 
 const REPEAT_OPTIONS = [
@@ -53,10 +53,7 @@ function RepeatFields({ repeatMode, setRepeatMode, installmentTotal, setInstallm
 
 /* ---------- gasto ---------- */
 export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extraPaymentMethods = [], months = [], currentMonth, onMoveMonth }) {
-  const categoryList = useMemo(
-    () => [...CATS, ...extraCategories.filter((n) => !CATS.some((c) => c.name === n)).map((name) => ({ name, ...FALLBACK }))],
-    [extraCategories]
-  );
+  const categoryList = useMemo(() => categoryOptions("expense", extraCategories, item?.category), [extraCategories, item]);
   /* Sem as "PAGO - ...": servem so ao fechamento do cartao. */
   const paymentMethodList = useMemo(() => expensePaymentMethods(extraPaymentMethods, item?.paymentMethod), [extraPaymentMethods, item]);
 
@@ -280,10 +277,7 @@ export function IncomeModal({ item, onClose, onSave }) {
 
 /* ---------- dívida (Serasa) ---------- */
 export function DebtModal({ item, onClose, onSave, extraCategories = [] }) {
-  const typeList = useMemo(
-    () => [...SERASA_CATS, ...extraCategories.filter((n) => !SERASA_CATS.some((c) => c.name === n)).map((name) => ({ name, ...FALLBACK }))],
-    [extraCategories]
-  );
+  const typeList = useMemo(() => categoryOptions("debt", extraCategories, item?.category), [extraCategories, item]);
   const [category, setCategory] = useState(item?.category || typeList[0].name);
   const [customType, setCustomType] = useState(() => !!item?.category && !typeList.some((c) => c.name === item.category));
   const [desc, setDesc] = useState(item?.description || "");

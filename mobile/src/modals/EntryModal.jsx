@@ -9,7 +9,7 @@ import { Sheet } from "../ui/Sheet";
 import { Touchable } from "../ui/Touchable";
 import { parseAmount } from "../core/amount";
 import { brToIso, isDateInputValid, isoToBr } from "../core/dateinput";
-import { CATS, FALLBACK, SERASA_CATS, allCategories, allPaymentMethods, expensePaymentMethods } from "../core/catalog";
+import { categoryOptions, allPaymentMethods, expensePaymentMethods } from "../core/catalog";
 import { amountToInput, monthLabel } from "../core/format";
 import { AmountField, CategoryChips, DateField, Field, MoreOptions, NumberField, OptionCards, SegmentedField, SelectOrCreate, TextField } from "../ui/fields";
 import { iconFor } from "../ui/icons";
@@ -25,17 +25,10 @@ const REPEAT_OPTIONS = [
 ];
 
 /* Fora do componente para o estado inicial e o useMemo usarem a MESMA lista:
-   duas montagens divergentes abririam a edicao no modo errado. Serasa tem
-   catalogo proprio e nao passa por allCategories, que so conhece CATS. */
-const categoryNames = (cats, extra) => {
-  if (cats === CATS) return allCategories(extra);
-  const base = (cats || []).map((c) => c.name);
-  return [...base, ...extra.filter((c) => !base.includes(c))];
-};
-const categoryObjects = (cats, extra) => {
-  const base = cats || [];
-  return [...base, ...extra.filter((c) => !base.some((b) => b.name === c)).map((name) => ({ name, ...FALLBACK }))];
-};
+   duas montagens divergentes abririam a edicao no modo errado. `cats` e o
+   escopo do cadastro: "expense" (gastos) ou "debt" (Serasa). */
+const categoryNames = (scope, extra, current) => categoryOptions(scope, extra, current).map((c) => c.name);
+const firstCategory = (scope) => categoryOptions(scope)[0]?.name || "";
 
 const MODES = {
   expense: {
@@ -47,7 +40,7 @@ const MODES = {
     placeholder: "Ex.: Luz",
     valorHint: "Digite o valor do gasto",
     dataLabel: "Vencimento",
-    cats: CATS,
+    cats: "expense",
   },
   income: {
     novo: "Novo ganho",
@@ -67,7 +60,7 @@ const MODES = {
     titulo: "Credor",
     placeholder: "Ex.: Banco ou instituição",
     dataLabel: "Vencimento",
-    cats: SERASA_CATS,
+    cats: "debt",
   },
 };
 
@@ -80,10 +73,10 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
   const isDebt = mode === "serasa";
 
   const [desc, setDesc] = useState(isIncome ? item?.source || "" : item?.description || "");
-  const [category, setCategory] = useState(item?.category || cfg.cats?.[0]?.name || "");
+  const [category, setCategory] = useState(item?.category || (cfg.cats ? firstCategory(cfg.cats) : ""));
   /* Reabre a edicao no modo certo: uma categoria que nao esta mais na lista so
      pode ser editada como texto. */
-  const [categoryCustom, setCategoryCustom] = useState(() => !!cfg.cats && !categoryNames(cfg.cats, extraCategories).includes(item?.category || cfg.cats?.[0]?.name || ""));
+  const [categoryCustom, setCategoryCustom] = useState(() => !!cfg.cats && !categoryNames(cfg.cats, extraCategories, item?.category).includes(item?.category || firstCategory(cfg.cats)));
   const [value, setValue] = useState(item ? amountToInput(item.value) : "");
   const [note, setNote] = useState(item?.note || "");
   const [date, setDate] = useState(isoToBr(isIncome ? item?.receiptDate : item?.dueDate));
@@ -118,8 +111,8 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
     }
   };
 
-  const knownCategories = useMemo(() => (cfg.cats ? categoryNames(cfg.cats, extraCategories) : []), [cfg.cats, extraCategories]);
-  const categoryList = useMemo(() => (cfg.cats ? categoryObjects(cfg.cats, extraCategories) : []), [cfg.cats, extraCategories]);
+  const knownCategories = useMemo(() => (cfg.cats ? categoryNames(cfg.cats, extraCategories, item?.category) : []), [cfg.cats, extraCategories, item?.category]);
+  const categoryList = useMemo(() => (cfg.cats ? categoryOptions(cfg.cats, extraCategories, item?.category) : []), [cfg.cats, extraCategories, item?.category]);
   const knownMethods = useMemo(() => allPaymentMethods(extraPaymentMethods), [extraPaymentMethods]);
   /* A lista de escolha esconde as "PAGO - ..." (so do fechamento do cartao). */
   const methodOptions = useMemo(() => expensePaymentMethods(extraPaymentMethods, item?.paymentMethod), [extraPaymentMethods, item]);
@@ -215,7 +208,7 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
       {isDebt ? (
         <Field label="Tipo de dívida" error={categoryOk ? undefined : "Dê um nome ao tipo."}>
           {categoryCustom ? (
-            <SelectOrCreate value={category} options={knownCategories} onChange={setCategory} custom setCustom={setCategoryCustom} placeholder="Nome do novo tipo" resetTo={cfg.cats[0].name} />
+            <SelectOrCreate value={category} options={knownCategories} onChange={setCategory} custom setCustom={setCategoryCustom} placeholder="Nome do novo tipo" resetTo={firstCategory(cfg.cats)} />
           ) : (
             <View>
               <OptionCards

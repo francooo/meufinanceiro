@@ -5,7 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { CalendarCheck, CreditCard, Heart, Layers, Pill, ReceiptText, ShoppingCart, Wallet, WifiOff } from "lucide-react-native";
 import { addMonths, monthKey, monthLabel, setHideValues, todayISO } from "../core/format";
 import { totalOf } from "../core/group";
-import { CATS, PAYMENT_METHODS, SERASA_CATS, allPaymentMethods } from "../core/catalog";
+import { PAYMENT_METHODS, allPaymentMethods, knownCategoryNames, setCategoryRegistry } from "../core/catalog";
 import { buildCardsWithUsage, canAddCard, spentByPaymentMethod, unregisteredMethodSpend, upfrontByPaymentMethod } from "../core/cards";
 import { applyOrder, orderFromSequence, reorderWithin } from "../core/reorder";
 import { doneDateForMonth } from "../core/checklist";
@@ -64,6 +64,15 @@ export default function HomeScreen({ email, onSignOut }) {
   const [confirming, setConfirming] = useState(null);
   const [savedMethods, setSavedMethods] = useState([]);
   const [savedCategories, setSavedCategories] = useState([]);
+  /* O cadastro de categorias: vai para o catalogo (cor e icone em toda parte) e
+     fica aqui para o painel e para a tela redesenhar quando muda. */
+  const [categoryRegistry, setCategoryRegistryState] = useState(null);
+  const [categoryError, setCategoryError] = useState("");
+  const applyCategories = useCallback(({ names, registry: reg }) => {
+    setCategoryRegistry(reg);
+    setCategoryRegistryState(reg);
+    setSavedCategories(names);
+  }, []);
   const [serasa, setSerasa] = useState([]);
   const [cards, setCards] = useState([]);
   const [cardModal, setCardModal] = useState(null);   // {item, presetMethod} | null
@@ -175,22 +184,24 @@ export default function HomeScreen({ email, onSignOut }) {
       shoppingLoad(),
     ]);
     setSavedMethods(methods);
-    setSavedCategories(cats);
+    applyCategories(cats);
+    setCategoryError("");
     setSerasa(ser);
     setCards(crd);
     setWishlist(w);
     globalsSyncedRef.current = true;
     setGlobalsSynced(true);
     setOffline(false);
-  }, [shoppingLoad]);
+  }, [shoppingLoad, applyCategories]);
 
   useEffect(() => {
     (async () => {
       /* 1) Cache: se o aparelho ja tem dados, a tela aparece na hora. */
-      const [cMonths, cMethods, cCats, cSer, cCards, cWish] = await Promise.all([
+      const [cMonths, cMethods, cCats, cCatReg, cSer, cCards, cWish] = await Promise.all([
         readCache("months"),
         readCache("paymentMethods"),
         readCache("categories"),
+        readCache("categoryRegistry"),
         readCache("serasa"),
         readCache("cards"),
         readCache("wishlist"),
@@ -203,7 +214,7 @@ export default function HomeScreen({ email, onSignOut }) {
         await hydrateMonth(cachedInitial);
         if (!globalsSyncedRef.current) {
           if (Array.isArray(cMethods)) setSavedMethods(cMethods);
-          if (Array.isArray(cCats)) setSavedCategories(cCats);
+          if (Array.isArray(cCats)) applyCategories({ names: cCats, registry: Array.isArray(cCatReg) ? cCatReg : [] });
           if (Array.isArray(cSer)) setSerasa(cSer);
           if (Array.isArray(cCards)) setCards(cCards);
           if (Array.isArray(cWish)) setWishlist(cWish);
@@ -709,6 +720,39 @@ export default function HomeScreen({ email, onSignOut }) {
     }
   };
 
+  /* ---------- categorias (cadastro) ----------
+     Mesmo roteiro das formas de pagamento: renomear troca o nome nos gastos NO
+     SERVIDOR, entao grava o pendente antes e recarrega o mes depois. */
+  const reloadCategories = useCallback(async () => {
+    setCategoryError("");
+    try {
+      applyCategories(await store.loadCategories());
+    } catch (err) {
+      if (err?.message !== "unauthorized") setCategoryError(err?.message || "Não foi possível carregar as categorias.");
+    }
+  }, [applyCategories]);
+
+  useEffect(() => {
+    if (tab === "config") reloadCategories();
+  }, [tab, reloadCategories]);
+
+  const createCategory = async (body) => {
+    await store.createCategory(body);
+    applyCategories(await store.loadCategories());
+  };
+
+  const updateCategory = async (id, changes) => {
+    const current = (categoryRegistry || []).find((r) => r.id === id);
+    const renaming = typeof changes.name === "string" && current && changes.name !== current.name;
+    if (renaming) await flushAll();
+    await store.updateCategory(id, changes);
+    if (renaming) {
+      await Promise.all([loadGlobals(), loadMonth(monthRef.current)]);
+    } else {
+      applyCategories(await store.loadCategories());
+    }
+  };
+
   /* Toque numa compra: vai para o mes da proxima parcela em aberto, na aba Gastos. */
   const openPurchaseMonth = (m) => {
     if (m && months.includes(m)) switchMonth(m);
@@ -777,15 +821,15 @@ export default function HomeScreen({ email, onSignOut }) {
      criada agora apareca antes mesmo do proximo boot. Mesmo tratamento que
      extraMethods logo abaixo. */
   const extraCategories = useMemo(() => {
-    const known = new Set(CATS.map((c) => c.name));
+    const known = knownCategoryNames("expense");
     const all = [...savedCategories, ...expenses.map((e) => e.category)];
     return [...new Set(all.filter((c) => c && !known.has(c)))].sort();
-  }, [savedCategories, expenses]);
+  }, [savedCategories, expenses, categoryRegistry]);
 
   const extraSerasaCategories = useMemo(() => {
-    const known = new Set(SERASA_CATS.map((c) => c.name));
+    const known = knownCategoryNames("debt");
     return [...new Set(serasa.map((s) => s.category).filter((c) => c && !known.has(c)))].sort();
-  }, [serasa]);
+  }, [serasa, categoryRegistry]);
 
   const extraPaymentMethods = useMemo(() => {
     const known = new Set(PAYMENT_METHODS);
@@ -1126,6 +1170,11 @@ export default function HomeScreen({ email, onSignOut }) {
       onRetryRegistry={loadRegistry}
       onCreateMethod={createPaymentMethod}
       onUpdateMethod={updatePaymentMethod}
+      categoryRegistry={categoryRegistry}
+      categoryError={categoryError}
+      onRetryCategories={reloadCategories}
+      onCreateCategory={createCategory}
+      onUpdateCategory={updateCategory}
       houses={houses}
     />
   ) : tab === "mercado" || tab === "farmacia" ? (

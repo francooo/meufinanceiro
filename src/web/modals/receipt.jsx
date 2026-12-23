@@ -10,6 +10,7 @@ import { Button, Checkbox } from "../ui/core.jsx";
 import { DateInput, Field, Modal, ModalFooter, MoneyInput, TextInput } from "../ui/form.jsx";
 import { amountToInput, fmt, monthLabel, parseAmount, uid } from "../lib/format.js";
 import { checkTotals, matchListItems, receiptsApi } from "../lib/receipts.js";
+import { allCategories, checkoutCategoryFor } from "../lib/catalog.jsx";
 
 const toInput = (n) => (n == null ? "" : amountToInput(n));
 const qtyInput = (n) => (n == null ? "1" : String(n).replace(".", ","));
@@ -35,6 +36,9 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
   const [total, setTotal] = useState(toInput(proposal.total));
   const [kind, setKind] = useState("mercado");
   const [createExpense, setCreateExpense] = useState(true);
+  /* null = a sugerida pelo tipo de compra (troca junto com Mercado/Farmácia). */
+  const [pickedCategory, setPickedCategory] = useState(null);
+  const category = pickedCategory ?? checkoutCategoryFor(kind);
   const [paymentMethod, setPaymentMethod] = useState(() => guessPayment(proposal.paymentMethod, paymentMethods));
   const pending = useMemo(() => (shopItems || []).filter((i) => !i.doneAt && i.kind === kind), [shopItems, kind]);
   const [marked, setMarked] = useState(() => new Set(matchListItems(proposal.items, (shopItems || []).filter((i) => i.kind === "mercado"))));
@@ -75,6 +79,7 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
         total: totalN,
         paymentMethod: paymentMethod || proposal.paymentMethod || null,
         kind,
+        category: createExpense ? category || null : undefined,
         createExpense,
         expenseId: createExpense ? ids.expense : undefined,
         markDoneIds: listChoices.filter((i) => marked.has(i.id)).map((i) => i.id),
@@ -196,6 +201,18 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
             <option value="">Selecione</option>
             {paymentMethods.map((p) => (
               <option key={p} value={p}>{p}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Categoria do gasto">
+          <select
+            value={category}
+            onChange={(e) => setPickedCategory(e.target.value)}
+            disabled={!createExpense}
+            className="w-full h-11 rounded-xl border border-line bg-surface px-3.5 text-[15px] text-ink disabled:opacity-50"
+          >
+            {allCategories().map((c) => (
+              <option key={c} value={c}>{c}</option>
             ))}
           </select>
         </Field>

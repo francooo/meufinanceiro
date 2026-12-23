@@ -7,8 +7,8 @@ import {
   Moon, Sun, User, ShieldAlert, Wallet, ReceiptText, Sparkles, ShoppingCart, Heart,
 } from "lucide-react";
 import {
-  CATS, catMeta, PAYMENT_METHODS, PAYMENT_METHOD_FALLBACK, allPaymentMethods,
-  SERASA_CATS, serasaCatMeta, cardChargeOf, byOrderThenValue,
+  catMeta, PAYMENT_METHODS, PAYMENT_METHOD_FALLBACK, allPaymentMethods,
+  serasaCatMeta, cardChargeOf, byOrderThenValue, knownCategoryNames, setCategoryRegistry,
 } from "./src/web/lib/catalog.jsx";
 import {
   setHideValues as applyHideValues, fmt, todayISO, addDaysISO, formatDayMonth,
@@ -32,6 +32,7 @@ import HouseholdPanel from "./src/web/screens/HouseholdPanel.jsx";
 import { defaultListId, itemTotal } from "./src/web/lib/shopping.js";
 import Parcelados from "./src/web/screens/Parcelados.jsx";
 import PaymentMethodsPanel from "./src/web/screens/PaymentMethodsPanel.jsx";
+import CategoriesPanel from "./src/web/screens/CategoriesPanel.jsx";
 import { installmentChanges } from "./src/web/lib/installments.js";
 import { doneDateForMonth, wishesForMonth } from "./src/web/lib/wishes.js";
 import {
@@ -202,16 +203,43 @@ const store = {
       return [];
     }
   },
-  // categorias de TODOS os meses: sem isto uma categoria personalizada some do
-  // seletor no primeiro mês que não tiver gasto nela
+  // cadastro de categorias da conta (gastos e dívidas) e os nomes ativos.
+  // Falhou: null, e quem chama mantém o que já tinha na tela.
   async loadCategories() {
     try {
       const res = await apiFetch("/api/categories");
-      if (!res.ok) return [];
+      if (!res.ok) return null;
       const data = await res.json();
-      return Array.isArray(data.categories) ? data.categories : [];
-    } catch {
-      return [];
+      return {
+        names: Array.isArray(data.categories) ? data.categories : [],
+        registry: Array.isArray(data.registry) ? data.registry : [],
+      };
+    } catch (err) {
+      console.warn("categorias:", err);
+      return null;
+    }
+  },
+  async createCategory(body) {
+    const res = await apiFetch("/api/categories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Não foi possível criar a categoria.");
+    }
+    return res.json();
+  },
+  async updateCategory(id, changes) {
+    const res = await apiFetch(`/api/categories/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Não foi possível salvar a categoria.");
     }
   },
   async loadWishlist() {
@@ -333,6 +361,15 @@ export default function App() {
   const [savedPaymentMethods, setSavedPaymentMethods] = useState([]);
   const [paymentRegistry, setPaymentRegistry] = useState([]);
   const [savedCategories, setSavedCategories] = useState([]);
+  /* Cadastro de categorias: vai para o catálogo (cor e ícone em toda parte) e
+     fica aqui para o painel e para os useMemo recalcularem quando muda. */
+  const [categoryRegistry, setCategoryRegistryState] = useState(null);
+  const applyCategories = (c) => {
+    if (!c) return;
+    setCategoryRegistry(c.registry);
+    setCategoryRegistryState(c.registry);
+    setSavedCategories(c.names);
+  };
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [tab, setTab] = useState("overview");
@@ -525,7 +562,7 @@ export default function App() {
         setCardClosings(await store.loadCardClosings(initialMonth));
         setSavedPaymentMethods(await store.loadPaymentMethods());
         setPaymentRegistry(await store.loadPaymentRegistry());
-        setSavedCategories(await store.loadCategories());
+        applyCategories(await store.loadCategories());
         setLoaded(true);
       } else {
         setLoadError(true);
@@ -715,7 +752,7 @@ export default function App() {
       .map(([name, value]) => ({ name, value, ...catMeta(name) }))
       .filter((c) => c.value > 0)
       .sort((a, b) => b.value - a.value);
-  }, [expenses]);
+  }, [expenses, categoryRegistry]);
 
   const gastosGrouped = useMemo(() => {
     const m = new Map();
@@ -731,15 +768,15 @@ export default function App() {
         subtotal: items.reduce((s, i) => s + (Number(i.value) || 0), 0),
       }))
       .sort((a, b) => b.subtotal - a.subtotal);
-  }, [expenses]);
+  }, [expenses, categoryRegistry]);
 
   // as já gravadas no banco (de qualquer mês) somadas às do mês carregado, para que
   // uma categoria criada uma vez continue aparecendo na lista depois
   const extraExpenseCategories = useMemo(() => {
-    const known = new Set(CATS.map((c) => c.name));
+    const known = knownCategoryNames("expense");
     const all = [...savedCategories, ...expenses.map((e) => e.category)];
     return [...new Set(all.filter((c) => c && !known.has(c)))].sort();
-  }, [savedCategories, expenses]);
+  }, [savedCategories, expenses, categoryRegistry]);
 
   // formas de pagamento personalizadas: as já gravadas no banco (de qualquer mês) somadas às
   // do mês carregado, para que um cartão criado uma vez continue aparecendo na lista depois
@@ -750,9 +787,9 @@ export default function App() {
   }, [savedPaymentMethods, expenses]);
 
   const extraSerasaCategories = useMemo(() => {
-    const known = new Set(SERASA_CATS.map((c) => c.name));
+    const known = knownCategoryNames("debt");
     return [...new Set(serasa.map((s) => s.category).filter((c) => c && !known.has(c)))].sort();
-  }, [serasa]);
+  }, [serasa, categoryRegistry]);
 
   const wishGrouped = useMemo(() => {
     const sortFn = (a, b) => {
@@ -780,7 +817,7 @@ export default function App() {
         subtotal: items.reduce((s2, i) => s2 + (Number(i.value) || 0), 0),
       }))
       .sort((a, b) => b.subtotal - a.subtotal);
-  }, [serasa]);
+  }, [serasa, categoryRegistry]);
   const totalSerasa = useMemo(() => serasa.reduce((s, i) => s + (Number(i.value) || 0), 0), [serasa]);
 
   // Uso do cartão: gastos do mês carregado com aquela forma de pagamento — de QUALQUER
@@ -871,6 +908,39 @@ export default function App() {
       if (Array.isArray(cardList)) setCards(cardList);
     }
     await reloadPaymentMethods();
+  };
+
+  /* Categorias: renomear troca o nome nos gastos (ou dívidas) NO SERVIDOR;
+     recarrega o mês e as dívidas para o salvamento automático não devolver o
+     nome antigo. Mesmo roteiro das formas de pagamento. */
+  const reloadCategories = async () => applyCategories(await store.loadCategories());
+  useEffect(() => {
+    if (authed && tab === "config") reloadCategories();
+  }, [authed, tab]);
+  const createCategory = async (body) => {
+    await store.createCategory(body);
+    await reloadCategories();
+  };
+  const updateCategory = async (id, changes) => {
+    const before = (categoryRegistry || []).find((r) => r.id === id);
+    await store.updateCategory(id, changes);
+    if (changes.name && before && changes.name !== before.name) {
+      if (before.scope === "debt") {
+        /* Direto, sem store.loadSerasa: aquele devolve [] numa falha, e o
+           salvamento automático apagaria as dívidas. */
+        const res = await apiFetch("/api/serasa");
+        if (!res.ok) throw new Error("A categoria foi renomeada, mas as dívidas não recarregaram. Recarregue a página.");
+        const d = await res.json();
+        if (Array.isArray(d.items)) setSerasa(d.items);
+      } else {
+        const data = await store.load(month);
+        if (data && Array.isArray(data.expenses)) {
+          setExpenses(data.expenses);
+          setIncomes(Array.isArray(data.incomes) ? data.incomes : []);
+        }
+      }
+    }
+    await reloadCategories();
   };
 
   /* CRUD */
@@ -1401,6 +1471,7 @@ export default function App() {
                   onLogout={handleLogout}
                   onDeleteAccount={deleteAccount}
                   paymentPanel={<PaymentMethodsPanel registry={paymentRegistry} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} />}
+                  categoriesPanel={<CategoriesPanel registry={categoryRegistry} onCreate={createCategory} onUpdate={updateCategory} />}
                   householdPanel={<HouseholdPanel houses={houses} />}
                 />
               </>
@@ -2079,7 +2150,7 @@ function DeleteAccountDialog({ email, onClose, onConfirm }) {
   );
 }
 
-function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel, householdPanel }) {
+function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel, categoriesPanel, householdPanel }) {
   const [deleting, setDeleting] = useState(false);
   return (
     <div className="grid gap-4 max-w-3xl">
@@ -2096,6 +2167,7 @@ function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPane
         </div>
       </Panel>
       {paymentPanel}
+      {categoriesPanel}
       {householdPanel}
       <Panel>
         <h2 className="font-display font-semibold text-[22px] mb-1 text-heading">Celular</h2>

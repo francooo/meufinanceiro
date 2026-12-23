@@ -3,14 +3,16 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import {
-  getData, getMonths, replaceMonthData, moveExpenseToMonth, getPaymentMethods, getCategories, createMonth,
+  getData, getMonths, replaceMonthData, moveExpenseToMonth, getPaymentMethods, createMonth,
   currentMonth, getWishlist, replaceWishlist, getShoppingList, replaceShoppingList, getSerasaItems,
   replaceSerasaItems, getCards, replaceCards, getCardClosings, replaceCardClosings, createPairingCode,
   consumePairingCode, ensureUser, deleteUserData, hitRateLimit, normalizeEmail, NotFoundError,
   MAX_ITEMS, MAX_ID_LENGTH, createExpenseItem, createIncomeItem, createWishItem, createShoppingItem,
   syncMonth, getInstallments, updateInstallmentsFrom, deleteInstallmentsFrom,
   getPaymentMethodRegistry, createPaymentMethod, updatePaymentMethod, ConflictError, PAYMENT_KINDS, getReminderSources,
+  getCategoryRegistry, createCategory, updateCategory,
 } from "./db.js";
+import { CATEGORY_SCOPES, validCategoryName, validColor, validIcon, activeNames } from "./categories-core.js";
 import {
   verifyGoogleCredential, signSession, setSessionCookie, clearSessionCookie, getSessionEmail, requireAuth,
   isAllowedEmail, generatePairingCode, formatPairingCode, normalizePairingCode, isPairingCodeShaped,
@@ -327,11 +329,46 @@ app.get("/api/reminders", requireAuth, async (req, res) => {
 
 app.get("/api/categories", requireAuth, async (req, res) => {
   try {
-    const categories = await getCategories(req.userEmail);
-    res.json({ categories });
+    // categories: os nomes (o que o app antigo le); registry: o cadastro completo
+    const registry = await getCategoryRegistry(req.userEmail);
+    res.json({ categories: activeNames(registry, "expense"), registry });
   } catch (err) {
     console.error("GET /api/categories failed:", err);
     res.status(500).json({ error: "Falha ao carregar as categorias." });
+  }
+});
+
+app.post("/api/categories", requireAuth, async (req, res) => {
+  const { id, scope = "expense", name, color, icon } = req.body || {};
+  if (!validCategoryName(name)) return res.status(400).json({ error: "Dê um nome à categoria (até 60 caracteres)." });
+  if (id != null && (typeof id !== "string" || !id || id.length > MAX_ID_LENGTH)) return res.status(400).json({ error: "Id inválido." });
+  if (!CATEGORY_SCOPES.includes(scope)) return res.status(400).json({ error: "Tipo de categoria inválido." });
+  if (color != null && !validColor(color)) return res.status(400).json({ error: "Cor inválida." });
+  if (icon != null && !validIcon(icon)) return res.status(400).json({ error: "Ícone inválido." });
+  try {
+    const newId = await createCategory(req.userEmail, { id, scope, name, color, icon });
+    res.status(201).json({ ok: true, id: newId });
+  } catch (err) {
+    if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
+    console.error("POST /api/categories failed:", err);
+    res.status(500).json({ error: "Falha ao criar a categoria." });
+  }
+});
+
+app.put("/api/categories/:id", requireAuth, async (req, res) => {
+  const { name, color, icon, archived } = req.body || {};
+  if (name !== undefined && !validCategoryName(name)) return res.status(400).json({ error: "Nome inválido (até 60 caracteres)." });
+  if (color !== undefined && !validColor(color)) return res.status(400).json({ error: "Cor inválida." });
+  if (icon !== undefined && !validIcon(icon)) return res.status(400).json({ error: "Ícone inválido." });
+  if (archived !== undefined && typeof archived !== "boolean") return res.status(400).json({ error: "Pedido inválido." });
+  try {
+    await updateCategory(req.userEmail, req.params.id, { name, color, icon, archived });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
+    if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
+    console.error("PUT /api/categories failed:", err);
+    res.status(500).json({ error: "Falha ao atualizar a categoria." });
   }
 });
 
