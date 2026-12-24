@@ -15,7 +15,7 @@ import { fmt, formatDateBR, monthLabel } from "../core/format";
 import { store as api } from "../api/store";
 import { pickPhotos } from "../api/photo";
 import ReceiptReviewSheet from "../modals/ReceiptReviewSheet";
-import { MAX_RECEIPT_PHOTOS } from "../core/receipts";
+import { MAX_RECEIPT_PHOTOS, savedMessage } from "../core/receipts";
 
 /* Câmera: uma foto por vez; depois de cada uma, pergunta se a nota continua. */
 const askMore = (count) =>
@@ -166,8 +166,9 @@ export default function ReceiptsScreen({ visible, month, shopItems, paymentMetho
           paymentMethods={paymentMethods}
           onClose={() => setProposal(null)}
           onSave={async (body) => {
-            await onSave(body);
+            const out = await onSave(body);
             setProposal(null);
+            Alert.alert("Nota salva", savedMessage(body, out, month));
             await load();
           }}
         />

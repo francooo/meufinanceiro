@@ -4,9 +4,14 @@
    aviso fica vermelho e pede revisão.
 
    Os ids da nota e do gasto nascem quando a folha abre e ficam nela: tocar em
-   Salvar de novo depois de uma falha não grava duas vezes. */
+   Salvar de novo depois de uma falha não grava duas vezes.
+
+   O botão Salvar nunca fica mudo: com algo a corrigir ele diz o quê, e uma
+   falha da API aparece em alerta e no topo da folha. A folha é comprida (uma
+   nota tem dezenas de itens) e um aviso no fim dela ficava fora da tela — foi
+   assim que "nota já lançada" passou por "não aconteceu nada". */
 import { useMemo, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Alert, Text, TextInput, View } from "react-native";
 import { AlertTriangle, CheckCircle2, CreditCard, Plus, Store, Tag, Trash2 } from "lucide-react-native";
 import { Sheet } from "../ui/Sheet";
 import { AmountField, DateField, Field, SegmentedField, SelectField, SwitchRow, TextField } from "../ui/fields";
@@ -15,13 +20,18 @@ import { NUM, useTheme } from "../ui/theme";
 import { parseAmount } from "../core/amount";
 import { brToIso, isoToBr } from "../core/dateinput";
 import { amountToInput, fmt, monthLabel } from "../core/format";
-import { checkTotals, guessPayment, matchListItems } from "../core/receipts";
+import { checkTotals, guessPayment, matchListItems, receiptProblems } from "../core/receipts";
 import { uid } from "../core/uid";
 import { allCategories, checkoutCategoryFor } from "../core/catalog";
 
 const toInput = (n) => (n == null ? "" : amountToInput(n));
 const qtyInput = (n) => (n == null ? "1" : String(n).replace(".", ","));
 const readMoney = (s) => (String(s).trim() === "" ? NaN : parseAmount(s));
+
+const saveErrorMessage = (err) =>
+  err.status === 409 && /já foi lançada/i.test(err.message || "")
+    ? "Esta nota já foi lançada antes, e o gasto dela já está no mês da compra. Nada foi gravado de novo. Ela aparece em Notas fiscais do mês da compra."
+    : err.message || "Falha ao salvar a nota.";
 
 export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods, onClose, onSave }) {
   const { colors } = useTheme();
@@ -49,8 +59,7 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
   const totalN = readMoney(total);
   const discountN = String(discount).trim() === "" ? 0 : parseAmount(discount);
   const check = checkTotals(parsed.map((r) => ({ total: r.totalN })), discountN, totalN);
-  const rowsOk = parsed.length > 0 && parsed.every((r) => r.name.trim() && r.qtyN > 0 && r.totalN >= 0);
-  const canSave = !!store.trim() && !!iso && totalN > 0 && !Number.isNaN(discountN) && discountN >= 0 && rowsOk && !saving;
+  const problems = receiptProblems({ store, iso, totalN, discountN, rows: parsed });
   const suggested = useMemo(() => new Set(matchListItems(parsed, pending)), [parsed, pending]);
   const listChoices = pending.filter((i) => suggested.has(i.id) || marked.has(i.id));
 
@@ -64,7 +73,13 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
     });
 
   const save = async () => {
-    if (!canSave) return;
+    if (saving) return;
+    if (problems.length) {
+      const shown = problems.slice(0, 6).map((p) => `• ${p}`);
+      if (problems.length > 6) shown.push(`• e mais ${problems.length - 6}.`);
+      Alert.alert("Falta corrigir antes de salvar", shown.join("\n"));
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -92,7 +107,9 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
         markDoneIds: listChoices.filter((i) => marked.has(i.id)).map((i) => i.id),
       });
     } catch (err) {
-      setError(err.status === 409 ? "Esta nota já foi lançada antes. Veja nas notas do mês da compra." : err.message || "Falha ao salvar a nota.");
+      const msg = saveErrorMessage(err);
+      setError(msg);
+      Alert.alert("Nota não salva", msg);
     } finally {
       setSaving(false);
     }
@@ -105,9 +122,15 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
       subtitle="A IA leu a foto. Confira e corrija antes de salvar."
       onClose={onClose}
       onSave={save}
-      canSave={canSave}
+      canSave={!saving}
       saveLabel={saving ? "Salvando…" : "Salvar nota"}
     >
+      {error ? (
+        <View className="flex-row items-start gap-2.5 rounded-[14px] px-4 py-3 bg-tint-coral">
+          <AlertTriangle size={18} color={colors.coral} />
+          <Text className="flex-1 font-brand text-[14px] text-coral">{error}</Text>
+        </View>
+      ) : null}
       <Field label="Loja">
         <TextField value={store} onChangeText={setStore} placeholder="Nome do mercado ou farmácia" icon={Store} maxLength={120} invalid={!store.trim()} />
       </Field>
@@ -220,7 +243,6 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
         </Field>
       ) : null}
 
-      {error ? <Text className="font-brand text-[13px] text-coral">{error}</Text> : null}
     </Sheet>
   );
 }
