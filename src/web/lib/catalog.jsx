@@ -3,6 +3,8 @@
 import {
   Home, GraduationCap, HeartPulse, Lightbulb, Smartphone, Landmark, Car, CreditCard,
   Repeat, Gamepad2, Tag, Shirt, HandCoins, FileText, AlertTriangle,
+  ShoppingCart, Utensils, Coffee, PawPrint, Baby, Plane, Gift, Dumbbell,
+  Briefcase, Fuel, Wifi, BookOpen, Music, Heart, PiggyBank, Wrench, Pill,
 } from "lucide-react";
 
 export const CATS = [
@@ -18,9 +20,75 @@ export const CATS = [
   { name: "Lazer / Hobbies", color: "#E64980", icon: Gamepad2 },
 ];
 export const FALLBACK = { color: "#64748B", icon: Tag };
-export const catMeta = (n) => CATS.find((c) => c.name === n) || { name: n, ...FALLBACK };
-
 export const CARTOES_CATEGORY = "Cartões / Financeiro";
+
+/* Nome do ícone (o que o cadastro guarda) → componente. Os mesmos nomes do
+   lucide-react-native no celular. Lista de server/categories-core.js. */
+const ICONS = {
+  Tag, Home, GraduationCap, HeartPulse, Lightbulb, Smartphone, Landmark, Car, CreditCard,
+  Repeat, Gamepad2, HandCoins, FileText, AlertTriangle, ShoppingCart, Utensils, Coffee,
+  PawPrint, Baby, Plane, Gift, Dumbbell, Shirt, Briefcase, Fuel, Wifi, BookOpen, Music,
+  Heart, PiggyBank, Wrench, Pill,
+};
+export const CATEGORY_ICONS = Object.keys(ICONS);
+export const iconFor = (name) => ICONS[name] || Tag;
+export const CATEGORY_COLORS = [
+  "#2E7D6B", "#3B6EA5", "#C65D7B", "#E8873C", "#1098AD", "#7A5AF8", "#2F9E44",
+  "#D6493B", "#B5892E", "#E64980", "#64748B", "#0B7285",
+];
+
+/* ---------- cadastro de categorias da conta (GET /api/categories) ----------
+   Fica no módulo porque cor e ícone são lidos em toda parte. Quem carrega
+   chama setCategoryRegistry e depois atualiza um estado, para redesenhar.
+   Antes de o cadastro chegar valem as fixas. Espelho de mobile/src/core/catalog.js. */
+let REGISTRY = null;
+export const setCategoryRegistry = (r) => {
+  REGISTRY = Array.isArray(r) && r.length > 0 ? r : null;
+};
+const fixedOf = (scope) => (scope === "debt" ? SERASA_CATS : CATS);
+const registryOf = (scope) => (REGISTRY ? REGISTRY.filter((c) => c.scope === scope) : null);
+const metaIn = (scope, n) => {
+  const r = registryOf(scope)?.find((c) => c.name === n);
+  if (r) return { name: r.name, color: r.color, icon: iconFor(r.icon) };
+  return fixedOf(scope).find((c) => c.name === n) || { name: n, ...FALLBACK };
+};
+export const catMeta = (n) => metaIn("expense", n);
+export const serasaCatMeta = (n) => metaIn("debt", n);
+export const knownCategoryNames = (scope = "expense") =>
+  new Set((registryOf(scope) || fixedOf(scope)).map((c) => c.name));
+
+/* O que o seletor oferece: ativas na ordem do cadastro, os nomes soltos de
+   `extra` e o valor atual do item em edição, mesmo arquivado. */
+export const categoryOptions = (scope = "expense", extra = [], current = "") => {
+  const reg = registryOf(scope);
+  const base = reg ? reg.filter((c) => !c.archived).map((c) => ({ name: c.name, color: c.color, icon: iconFor(c.icon) })) : fixedOf(scope);
+  const known = knownCategoryNames(scope);
+  const names = new Set(base.map((c) => c.name));
+  const out = [...base];
+  for (const n of [...extra, current]) {
+    if (!n || names.has(n) || (known.has(n) && n !== current)) continue;
+    names.add(n);
+    out.push({ ...metaIn(scope, n), name: n });
+  }
+  return out;
+};
+export const allCategories = (extra = []) => categoryOptions("expense", extra).map((c) => c.name);
+
+/* A categoria dos cartões é reconhecida pelo papel: vale depois de renomeada. */
+export const isCardsCategory = (n) => {
+  const r = REGISTRY?.find((c) => c.role === "cards");
+  return n === (r ? r.name : CARTOES_CATEGORY);
+};
+
+/* Sugerida para o gasto do "Finalizar compra" e da nota fiscal. */
+const CHECKOUT_DEFAULT_ID = { mercado: "default-casa", farmacia: "default-saude" };
+const CHECKOUT_FIXED = { mercado: "Casa / Utilidades", farmacia: "Saúde" };
+export const checkoutCategoryFor = (kind) => {
+  const k = CHECKOUT_FIXED[kind] ? kind : "mercado";
+  if (!REGISTRY) return CHECKOUT_FIXED[k];
+  const r = REGISTRY.find((c) => c.id === CHECKOUT_DEFAULT_ID[k] && !c.archived);
+  return r ? r.name : categoryOptions("expense")[0]?.name || CHECKOUT_FIXED[k];
+};
 /* Só o Pix vem pronto. Cartões e contas são do cadastro de cada conta
    (Configurações > Formas de pagamento, GET /api/payment-methods). */
 export const PAYMENT_METHODS = ["Pix"];
@@ -81,7 +149,6 @@ export const SERASA_CATS = [
   { name: "Conta atrasada", color: "#E8873C", icon: AlertTriangle },
   { name: "Outros", color: "#64748B", icon: Tag },
 ];
-export const serasaCatMeta = (n) => SERASA_CATS.find((c) => c.name === n) || { name: n, ...FALLBACK };
 
 // Quanto a linha tirou do cartão no mês dela. Numa compra parcelada o limite cai
 // o valor CHEIO de uma vez, na hora da compra — 280 de uma 280 em 3x, não os

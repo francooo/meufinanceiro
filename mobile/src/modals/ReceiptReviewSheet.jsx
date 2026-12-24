@@ -7,7 +7,7 @@
    Salvar de novo depois de uma falha não grava duas vezes. */
 import { useMemo, useState } from "react";
 import { Text, TextInput, View } from "react-native";
-import { AlertTriangle, CheckCircle2, CreditCard, Plus, Store, Trash2 } from "lucide-react-native";
+import { AlertTriangle, CheckCircle2, CreditCard, Plus, Store, Tag, Trash2 } from "lucide-react-native";
 import { Sheet } from "../ui/Sheet";
 import { AmountField, DateField, Field, SegmentedField, SelectField, SwitchRow, TextField } from "../ui/fields";
 import { Button, IconButton } from "../ui/kit";
@@ -17,6 +17,7 @@ import { brToIso, isoToBr } from "../core/dateinput";
 import { amountToInput, fmt, monthLabel } from "../core/format";
 import { checkTotals, guessPayment, matchListItems } from "../core/receipts";
 import { uid } from "../core/uid";
+import { allCategories, checkoutCategoryFor } from "../core/catalog";
 
 const toInput = (n) => (n == null ? "" : amountToInput(n));
 const qtyInput = (n) => (n == null ? "1" : String(n).replace(".", ","));
@@ -34,6 +35,9 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
   const [total, setTotal] = useState(toInput(proposal.total));
   const [kind, setKind] = useState("mercado");
   const [createExpense, setCreateExpense] = useState(true);
+  /* null = a sugerida pelo tipo de compra (troca junto com Mercado/Farmácia). */
+  const [pickedCategory, setPickedCategory] = useState(null);
+  const category = pickedCategory ?? checkoutCategoryFor(kind);
   const [paymentMethod, setPaymentMethod] = useState(() => guessPayment(proposal.paymentMethod, paymentMethods));
   const pending = useMemo(() => (shopItems || []).filter((i) => !i.doneAt && i.kind === kind), [shopItems, kind]);
   const [marked, setMarked] = useState(() => new Set(matchListItems(proposal.items, (shopItems || []).filter((i) => i.kind === "mercado"))));
@@ -82,6 +86,7 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
         total: totalN,
         paymentMethod: paymentMethod || proposal.paymentMethod || null,
         kind,
+        category: createExpense ? category || null : undefined,
         createExpense,
         expenseId: createExpense ? ids.expense : undefined,
         markDoneIds: listChoices.filter((i) => marked.has(i.id)).map((i) => i.id),
@@ -199,6 +204,11 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
       {createExpense ? (
         <Field label="Forma de pagamento" optional hint={proposal.paymentMethod ? `Na nota: ${proposal.paymentMethod}` : undefined}>
           <SelectField value={paymentMethod} options={paymentMethods} onSelect={setPaymentMethod} title="Forma de pagamento" icon={CreditCard} placeholder="Selecione" />
+        </Field>
+      ) : null}
+      {createExpense ? (
+        <Field label="Categoria do gasto">
+          <SelectField value={category} options={allCategories()} onSelect={setPickedCategory} title="Categoria" icon={Tag} placeholder="Selecione" />
         </Field>
       ) : null}
 

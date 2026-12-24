@@ -157,7 +157,8 @@ export function registerAssistantRoutes(app, { requireAuth }) {
         getCategories(req.userEmail),
         getPaymentMethods(req.userEmail),
       ]);
-      const categories = mergeCategories(custom);
+      // o cadastro da pessoa (ativas); vazio so se a leitura nao trouxe nada
+      const categories = custom.length ? custom : mergeCategories([]);
       const paymentMethods = [...new Set(["Pix", ...methods])];
       const tools = buildTools(categories);
       const system = systemPrompt({

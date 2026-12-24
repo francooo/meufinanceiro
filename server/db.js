@@ -2,6 +2,7 @@ import pg from "pg";
 import { randomUUID } from "node:crypto";
 import { CHECKOUT_CATEGORY as RECEIPT_CATEGORY } from "./shopping-core.js";
 import { LIST_KINDS, DEFAULT_LIST_NAME, CHECKOUT_CATEGORY, defaultListId, parseQuantityText, sumItems } from "./shopping-core.js";
+import { DEFAULT_CATEGORIES, CATEGORY_FALLBACK, roleOf, activeNames } from "./categories-core.js";
 
 const { Pool } = pg;
 
@@ -303,6 +304,7 @@ export async function migrate() {
     await migrateReceipts(client);
     await migrateHouseholds(client);
     await migratePantry(client);
+    await migrateCategories(client);
     await runOnce(client, "shopping_qty_v1", backfillShoppingQty);
 
     await client.query("COMMIT");
@@ -433,6 +435,26 @@ async function migrateHouseholds(client) {
 /* Despensa (fase 6): so as correcoes da pessoa ("acabou", "ainda tenho"),
    uma por produto e por dono (a pessoa ou "casa:<id>"). O resto e calculado
    das notas e das listas a cada leitura (pantry-core.js). */
+/* Cadastro de categorias por conta (gastos e dívidas). Os gastos continuam
+   guardando o nome; o cadastro dá cor, ícone, ordem e o "arquivar". */
+async function migrateCategories(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS categories (
+      user_email  TEXT NOT NULL,
+      id          TEXT NOT NULL,
+      scope       TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      color       TEXT NOT NULL,
+      icon        TEXT NOT NULL,
+      archived_at TIMESTAMPTZ DEFAULT NULL,
+      order_index INTEGER DEFAULT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_email, id)
+    );
+  `);
+  await client.query("CREATE UNIQUE INDEX IF NOT EXISTS categories_user_scope_name_idx ON categories (user_email, scope, lower(name))");
+}
+
 async function migratePantry(client) {
   await client.query(`
     CREATE TABLE IF NOT EXISTS pantry_marks (
@@ -920,6 +942,7 @@ export async function deleteUserData(email) {
     await client.query("DELETE FROM installment_skips WHERE user_email = $1", [u]);
     await client.query("DELETE FROM payment_methods WHERE user_email = $1", [u]);
     await client.query("DELETE FROM shopping_lists WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM categories WHERE user_email = $1", [u]);
     /* Casas: sai de todas (a ultima pessoa a sair leva a casa junto) e o
        e-mail some do "quem adicionou" dos itens que ficam com os outros. */
     const { rows: houses } = await client.query("SELECT household_id FROM household_members WHERE user_email = $1", [u]);
@@ -1087,18 +1110,128 @@ export async function replaceMonthData(email, month, expenses, incomes) {
   });
 }
 
-/* Categoria nao e entidade: existe so como texto na coluna de cada gasto. Sem
-   esta varredura de TODOS os meses (da pessoa), uma categoria personalizada
-   desaparece do seletor assim que o mes carregado nao tem nenhum gasto nela.
-   Gemeo de getPaymentMethods, que resolve o mesmo problema uma coluna ao lado. */
-export async function getCategories(email) {
-  const { rows } = await pool.query(
-    `SELECT DISTINCT category FROM expenses
-     WHERE user_email = $1 AND category IS NOT NULL AND category <> ''
-     ORDER BY category`,
-    [normalizeEmail(email)]
+/* ---------- cadastro de categorias ----------
+   Cada conta recebe as padrão (com id fixo) no primeiro acesso, e os nomes que
+   já usou em gastos e dívidas entram como categorias dela. Rodar de novo não
+   duplica nada (ON CONFLICT DO NOTHING também cobre o nome repetido). Um nome
+   que só existe num gasto antigo entra no próximo acesso. */
+const DEFAULT_ORDER = new Map();
+for (const c of DEFAULT_CATEGORIES) {
+  const n = [...DEFAULT_ORDER.values()].filter((v) => v.scope === c.scope).length;
+  DEFAULT_ORDER.set(c.id, { scope: c.scope, order: n });
+}
+
+async function ensureCategories(q, u) {
+  const d = DEFAULT_CATEGORIES;
+  await q.query(
+    `INSERT INTO categories (user_email, id, scope, name, color, icon, order_index)
+     SELECT $1, d.id, d.scope, d.name, d.color, d.icon, d.ord
+       FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::int[]) AS d(id, scope, name, color, icon, ord)
+     ON CONFLICT DO NOTHING`,
+    [u, d.map((c) => c.id), d.map((c) => c.scope), d.map((c) => c.name), d.map((c) => c.color), d.map((c) => c.icon),
+      d.map((c) => DEFAULT_ORDER.get(c.id).order)]
   );
-  return rows.map((r) => r.category);
+  for (const [scope, table] of [["expense", "expenses"], ["debt", "serasa_items"]]) {
+    await q.query(
+      `INSERT INTO categories (user_email, id, scope, name, color, icon)
+       SELECT $1, gen_random_uuid()::text, $2, t.category, $3, $4
+         FROM (SELECT DISTINCT ON (lower(category)) category FROM ${table}
+                WHERE user_email = $1 AND category IS NOT NULL AND btrim(category) <> '' AND length(category) <= 60) t
+        WHERE NOT EXISTS (SELECT 1 FROM categories c WHERE c.user_email = $1 AND c.scope = $2 AND lower(c.name) = lower(t.category))
+       ON CONFLICT DO NOTHING`,
+      [u, scope, CATEGORY_FALLBACK.color, CATEGORY_FALLBACK.icon]
+    );
+  }
+}
+
+/* O cadastro inteiro da pessoa (ativas primeiro). `role: "cards"` marca a
+   categoria cujos gastos a tela agrupa por forma de pagamento. */
+export async function getCategoryRegistry(email) {
+  const u = normalizeEmail(email);
+  await ensureCategories(pool, u);
+  const { rows } = await pool.query(
+    `SELECT id, scope, name, color, icon, archived_at IS NOT NULL AS archived
+       FROM categories WHERE user_email = $1
+      ORDER BY scope, archived_at IS NOT NULL, order_index NULLS LAST, lower(name)`,
+    [u]
+  );
+  return rows.map((r) => ({ ...r, role: roleOf(r.id) }));
+}
+
+/* Os nomes ativos de gastos: o que o app antigo lê (ele soma às fixas dele) e
+   o que a assistente oferece. */
+export async function getCategories(email) {
+  return activeNames(await getCategoryRegistry(email), "expense");
+}
+
+/* Cria uma categoria. O mesmo nome (sem diferenciar maiúsculas) arquivado
+   volta a valer; ativo é conflito. */
+export async function createCategory(email, { id, scope, name, color, icon }) {
+  const u = normalizeEmail(email);
+  const clean = cut(String(name || "").trim(), T.short);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    await ensureCategories(client, u);
+    /* Id repetido (o mesmo envio de novo): nada muda, devolve o mesmo id. */
+    if (id) {
+      const { rowCount } = await client.query("SELECT 1 FROM categories WHERE user_email = $1 AND id = $2", [u, id]);
+      if (rowCount > 0) return id;
+    }
+    const { rows: same } = await client.query(
+      "SELECT id, archived_at FROM categories WHERE user_email = $1 AND scope = $2 AND lower(name) = lower($3)",
+      [u, scope, clean]
+    );
+    if (same[0] && !same[0].archived_at) throw new ConflictError("Já existe uma categoria com esse nome.");
+    if (same[0]) {
+      await client.query(
+        `UPDATE categories SET archived_at = NULL, color = COALESCE($3, color), icon = COALESCE($4, icon)
+          WHERE user_email = $1 AND id = $2`,
+        [u, same[0].id, color || null, icon || null]
+      );
+      return same[0].id;
+    }
+    const { rows: max } = await client.query(
+      "SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM categories WHERE user_email = $1 AND scope = $2",
+      [u, scope]
+    );
+    const newId = id || randomUUID();
+    await client.query(
+      `INSERT INTO categories (user_email, id, scope, name, color, icon, order_index) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [u, newId, scope, clean, color || CATEGORY_FALLBACK.color, icon || CATEGORY_FALLBACK.icon, max[0].n]
+    );
+    return newId;
+  });
+}
+
+/* Renomeia, troca cor e ícone ou arquiva. Renomear leva o nome novo para os
+   gastos (ou dívidas) desta conta que usavam o antigo. */
+export async function updateCategory(email, id, { name, color, icon, archived }) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows } = await client.query("SELECT name, scope FROM categories WHERE user_email = $1 AND id = $2", [u, id]);
+    if (rows.length === 0) throw new NotFoundError("Categoria não encontrada.");
+    const { name: oldName, scope } = rows[0];
+    if (typeof name === "string" && name.trim() && name.trim() !== oldName) {
+      const newName = cut(name.trim(), T.short);
+      const { rowCount: clash } = await client.query(
+        "SELECT 1 FROM categories WHERE user_email = $1 AND scope = $2 AND lower(name) = lower($3) AND id <> $4",
+        [u, scope, newName, id]
+      );
+      if (clash > 0) throw new ConflictError("Já existe uma categoria com esse nome.");
+      await client.query("UPDATE categories SET name = $3 WHERE user_email = $1 AND id = $2", [u, id, newName]);
+      const table = scope === "debt" ? "serasa_items" : "expenses";
+      await client.query(`UPDATE ${table} SET category = $3 WHERE user_email = $1 AND category = $2`, [u, oldName, newName]);
+    }
+    if (color) await client.query("UPDATE categories SET color = $3 WHERE user_email = $1 AND id = $2", [u, id, color]);
+    if (icon) await client.query("UPDATE categories SET icon = $3 WHERE user_email = $1 AND id = $2", [u, id, icon]);
+    if (typeof archived === "boolean") {
+      await client.query(
+        `UPDATE categories SET archived_at = ${archived ? "COALESCE(archived_at, now())" : "NULL"} WHERE user_email = $1 AND id = $2`,
+        [u, id]
+      );
+    }
+  });
 }
 
 /* Os nomes que os seletores mostram: o cadastro ativo, na ordem dele, e depois

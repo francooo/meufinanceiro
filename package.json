@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "mobile": "npm --prefix mobile run start",
     "mobile:install": "npm --prefix mobile install",
-    "test:server": "node --test --test-concurrency=1 server/test/isolation.test.mjs server/test/items.test.mjs server/test/installments.test.mjs server/test/features.test.mjs server/test/installments-sync.test.mjs server/test/shopping.test.mjs server/test/households.test.mjs server/test/reminders.test.mjs server/test/pantry.test.mjs server/test/shopping-core.test.mjs server/test/receipts.test.mjs server/test/receipt-core.test.mjs server/test/reminders-core.test.mjs server/test/pantry-core.test.mjs",
+    "test:server": "node --test --test-concurrency=1 server/test/isolation.test.mjs server/test/items.test.mjs server/test/installments.test.mjs server/test/features.test.mjs server/test/installments-sync.test.mjs server/test/shopping.test.mjs server/test/households.test.mjs server/test/reminders.test.mjs server/test/pantry.test.mjs server/test/categories.test.mjs server/test/shopping-core.test.mjs server/test/receipts.test.mjs server/test/receipt-core.test.mjs server/test/reminders-core.test.mjs server/test/pantry-core.test.mjs",
     "test:assistant": "node --test server/test/assistant.test.mjs"
   },
   "dependencies": {

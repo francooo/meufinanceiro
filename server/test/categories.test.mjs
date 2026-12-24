@@ -1,0 +1,114 @@
+// Cadastro de categorias: padrão por conta, criar, renomear levando o nome
+// para os gastos, arquivar e isolamento entre contas.
+// Mesmo Postgres local dos outros testes — nunca aponte para o Neon:
+//   docker run -d --name mf-test-pg -e POSTGRES_PASSWORD=teste -e POSTGRES_DB=mf -p 127.0.0.1:55432:5432 postgres:16-alpine
+//   npm run test:server
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+
+const URL_ = process.env.TEST_DATABASE_URL || "postgresql://postgres:teste@127.0.0.1:55432/mf";
+if (!/@(localhost|127\.0\.0\.1)[:/]/.test(URL_)) {
+  throw new Error("Os testes apagam o banco: TEST_DATABASE_URL precisa ser um Postgres local.");
+}
+process.env.DOTENV_CONFIG_PATH = new URL("./.env.nao-existe", import.meta.url).pathname;
+process.env.DATABASE_URL = URL_;
+process.env.SESSION_SECRET = "segredo-de-teste";
+process.env.GOOGLE_CLIENT_IDS = "teste.apps.googleusercontent.com";
+delete process.env.ALLOWED_EMAIL;
+delete process.env.ALLOWED_EMAILS;
+delete process.env.LEGACY_OWNER_EMAIL;
+
+const db = await import("../db.js");
+const { signSession } = await import("../auth.js");
+const { app } = await import("../app.js");
+
+const A = "ana@exemplo.com";
+const B = "bruno@exemplo.com";
+const MONTH = "2025-03";
+
+let server;
+let base;
+const tok = {};
+
+before(async () => {
+  server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+  server?.close();
+  await db.pool.end();
+});
+
+beforeEach(async () => {
+  await db.pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+  await db.migrate();
+  for (const [e, n] of [[A, "Ana"], [B, "Bruno"]]) {
+    await db.ensureUser(e, n);
+    await db.replaceMonthData(e, MONTH, [], []);
+    tok[e] = signSession(e).token;
+  }
+});
+
+const call = (method, path, body, who = A) =>
+  fetch(base + path, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok[who]}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+const post = (path, body, who) => call("POST", path, body, who);
+
+const put = (path, body, who) => call("PUT", path, body, who);
+const reg = async (who = A) => (await (await call("GET", "/api/categories", undefined, who)).json());
+const exp = (id, category) => ({ id, description: id, category, value: 10, recurrent: false });
+
+test("categorias: padrão, importa as usadas, cria, renomeia nos gastos, arquiva e isola", async () => {
+  await db.replaceMonthData(A, MONTH, [exp("e1", "Pet"), exp("e2", "Moradia")], []);
+  await db.replaceSerasaItems(A, [{ id: "s1", description: "Loja", category: "Crediário", value: 50 }]);
+
+  let r = await reg();
+  const names = (scope) => r.registry.filter((c) => c.scope === scope && !c.archived).map((c) => c.name);
+  assert.equal(names("expense").length, 11);
+  assert.ok(names("expense").includes("Pet"));
+  assert.ok(names("debt").includes("Crediário"));
+  assert.equal(r.registry.find((c) => c.id === "default-cartoes").role, "cards");
+  assert.deepEqual(r.categories, names("expense"));
+  // repetir o GET não duplica
+  assert.equal((await reg()).registry.length, r.registry.length);
+
+  // criar: id do cliente; repetir o envio devolve o mesmo, nome repetido é conflito
+  assert.equal((await post("/api/categories", { id: "c1", name: "Mercado", color: "#2F9E44", icon: "ShoppingCart" })).status, 201);
+  assert.equal((await post("/api/categories", { id: "c1", name: "Mercado" })).status, 201);
+  assert.equal((await post("/api/categories", { name: "mercado" })).status, 409);
+  assert.equal((await post("/api/categories", { name: "X", icon: "<script>" })).status, 400);
+  assert.equal((await post("/api/categories", { name: "X", scope: "outra" })).status, 400);
+  // o mesmo nome em outro escopo pode
+  assert.equal((await post("/api/categories", { name: "Mercado", scope: "debt" })).status, 201);
+
+  // renomear leva o nome para os gastos da Ana
+  assert.equal((await put("/api/categories/default-moradia", { name: "Casa própria" })).status, 200);
+  const { expenses } = await db.getData(A, MONTH);
+  assert.equal(expenses.find((e) => e.id === "e2").category, "Casa própria");
+  assert.equal((await put("/api/categories/default-saude", { name: "pet" })).status, 409);
+
+  // arquivar tira dos nomes; criar de novo reativa
+  assert.equal((await put("/api/categories/c1", { archived: true })).status, 200);
+  r = await reg();
+  assert.ok(!r.categories.includes("Mercado"));
+  assert.equal((await post("/api/categories", { name: "Mercado" })).status, 201);
+  assert.ok((await reg()).categories.includes("Mercado"));
+
+  // isolamento: o Bruno só vê as padrão dele e não mexe nas da Ana
+  const rb = await reg(B);
+  assert.ok(!rb.categories.includes("Pet") && !rb.categories.includes("Mercado"));
+  assert.ok(rb.categories.includes("Moradia"));
+  assert.equal((await put("/api/categories/c1", { name: "Hack" }, B)).status, 404);
+  assert.equal((await put("/api/categories/default-moradia", { name: "Do Bruno" }, B)).status, 200);
+  assert.ok((await reg()).categories.includes("Casa própria"));
+  assert.equal((await db.getData(A, MONTH)).expenses.find((e) => e.id === "e2").category, "Casa própria");
+
+  // excluir a conta leva o cadastro junto
+  await db.deleteUserData(A);
+  const { rows } = await db.pool.query("SELECT 1 FROM categories WHERE user_email = $1", [A]);
+  assert.equal(rows.length, 0);
+});

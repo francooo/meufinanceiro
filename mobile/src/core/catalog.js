@@ -15,16 +15,84 @@ export const CATS = [
 ];
 
 export const FALLBACK = { color: "#64748B", icon: "Tag" };
-export const catMeta = (n) => CATS.find((c) => c.name === n) || { name: n, ...FALLBACK };
-
-/* Lista completa: as fixas primeiro, as criadas pelo usuario depois. Gemeo de
-   allPaymentMethods — o mesmo idioma estava copiado em meia duzia de lugares. */
-export const allCategories = (extra = []) => [
-  ...CATS.map((c) => c.name),
-  ...extra.filter((c) => !CATS.some((k) => k.name === c)),
-];
-
 export const CARTOES_CATEGORY = "Cartões / Financeiro";
+
+/* ---------- cadastro de categorias da conta (GET /api/categories) ----------
+   Fica num modulo, e nao em props, porque cor e icone sao lidos em toda parte
+   (graficos, listas, assistente). Quem carrega chama setCategoryRegistry e
+   depois atualiza um estado, para a tela redesenhar. Enquanto o cadastro nao
+   chega (primeiro boot sem rede), valem as fixas acima. Espelho de
+   src/web/lib/catalog.jsx. */
+let REGISTRY = null;
+export const setCategoryRegistry = (r) => {
+  REGISTRY = Array.isArray(r) && r.length > 0 ? r : null;
+};
+const fixedOf = (scope) => (scope === "debt" ? SERASA_CATS : CATS);
+const registryOf = (scope) => (REGISTRY ? REGISTRY.filter((c) => c.scope === scope) : null);
+const metaIn = (scope, n) => {
+  const r = registryOf(scope)?.find((c) => c.name === n);
+  if (r) return { name: r.name, color: r.color, icon: r.icon };
+  return fixedOf(scope).find((c) => c.name === n) || { name: n, ...FALLBACK };
+};
+export const catMeta = (n) => metaIn("expense", n);
+export const serasaCatMeta = (n) => metaIn("debt", n);
+
+/* Todos os nomes que o cadastro conhece (arquivadas inclusive): o que nao
+   estiver aqui e nome solto, usado num gasto e ainda nao importado. */
+export const knownCategoryNames = (scope = "expense") =>
+  new Set((registryOf(scope) || fixedOf(scope)).map((c) => c.name));
+
+/* O que o seletor oferece: as ativas, na ordem do cadastro; depois os nomes
+   soltos de `extra`; e o valor atual do item em edicao, mesmo arquivado (senao
+   ele sumiria do campo). */
+export const categoryOptions = (scope = "expense", extra = [], current = "") => {
+  const reg = registryOf(scope);
+  const base = reg ? reg.filter((c) => !c.archived).map(({ name, color, icon }) => ({ name, color, icon })) : fixedOf(scope);
+  const known = knownCategoryNames(scope);
+  const names = new Set(base.map((c) => c.name));
+  const out = [...base];
+  for (const n of [...extra, current]) {
+    if (!n || names.has(n) || (known.has(n) && n !== current)) continue;
+    names.add(n);
+    out.push({ ...metaIn(scope, n), name: n });
+  }
+  return out;
+};
+
+/* Lista de nomes: ativas primeiro, as soltas depois. Gemeo de allPaymentMethods. */
+export const allCategories = (extra = []) => categoryOptions("expense", extra).map((c) => c.name);
+
+/* A categoria dos cartoes (gastos agrupados por forma de pagamento) e
+   reconhecida pelo papel no cadastro: continua valendo depois de renomeada. */
+export const isCardsCategory = (n) => {
+  const r = REGISTRY?.find((c) => c.role === "cards");
+  return n === (r ? r.name : CARTOES_CATEGORY);
+};
+
+/* Categoria sugerida para o gasto do "Finalizar compra" e da nota fiscal. A
+   padrao e seguida pelo id (continua valendo se a pessoa a renomeou); se foi
+   arquivada, vai a primeira ativa. A pessoa pode trocar na folha. */
+const CHECKOUT_DEFAULT_ID = { mercado: "default-casa", farmacia: "default-saude" };
+const CHECKOUT_FIXED = { mercado: "Casa / Utilidades", farmacia: "Saúde" };
+export const checkoutCategoryFor = (kind) => {
+  const k = CHECKOUT_FIXED[kind] ? kind : "mercado";
+  if (!REGISTRY) return CHECKOUT_FIXED[k];
+  const r = REGISTRY.find((c) => c.id === CHECKOUT_DEFAULT_ID[k] && !c.archived);
+  return r ? r.name : categoryOptions("expense")[0]?.name || CHECKOUT_FIXED[k];
+};
+
+/* Cores e icones oferecidos no cadastro. Espelho de server/categories-core.js. */
+export const CATEGORY_COLORS = [
+  "#2E7D6B", "#3B6EA5", "#C65D7B", "#E8873C", "#1098AD", "#7A5AF8", "#2F9E44",
+  "#D6493B", "#B5892E", "#E64980", "#64748B", "#0B7285",
+];
+export const CATEGORY_ICONS = [
+  "Tag", "Home", "GraduationCap", "HeartPulse", "Lightbulb", "Smartphone", "Landmark",
+  "Car", "CreditCard", "Repeat", "Gamepad2", "HandCoins", "FileText", "AlertTriangle",
+  "ShoppingCart", "Utensils", "Coffee", "PawPrint", "Baby", "Plane", "Gift", "Dumbbell",
+  "Shirt", "Briefcase", "Fuel", "Wifi", "BookOpen", "Music", "Heart", "PiggyBank",
+  "Wrench", "Pill",
+];
 /* Só o Pix vem pronto. Cartões e contas são do cadastro de cada conta
    (GET /api/payment-methods, que já devolve os nomes em `methods`). */
 export const PAYMENT_METHODS = ["Pix"];
@@ -72,6 +140,3 @@ export const SERASA_CATS = [
   { name: "Conta atrasada", color: "#E8873C", icon: "AlertTriangle" },
   { name: "Outros", color: "#64748B", icon: "Tag" },
 ];
-
-export const serasaCatMeta = (n) =>
-  SERASA_CATS.find((c) => c.name === n) || { name: n, ...FALLBACK };

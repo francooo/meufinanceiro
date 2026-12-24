@@ -9,6 +9,7 @@ import { amountToInput, fmt, monthLabel, parseAmount, uid } from "../lib/format.
 import { doneDateForMonth } from "../lib/wishes.js";
 import { UNITS, formatQty, formatSize, unitPrice } from "../lib/shopping.js";
 import { shoppingApi } from "../lib/useShopping.js";
+import { allCategories, checkoutCategoryFor } from "../lib/catalog.jsx";
 
 const numToInput = (n) => (n == null ? "" : String(n).replace(".", ","));
 const readNum = (s) => {
@@ -242,8 +243,9 @@ export function ShoppingParseModal({ listName, onClose, onAdd }) {
 }
 
 /* ---------- finalizar compra ---------- */
-export function CheckoutModal({ listName, total, count, month, paymentMethods, onClose, onConfirm }) {
+export function CheckoutModal({ listName, kind, total, count, month, paymentMethods, onClose, onConfirm }) {
   const [expenseId] = useState(() => uid());
+  const [category, setCategory] = useState(() => checkoutCategoryFor(kind));
   const [store, setStore] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("");
   const [createExpense, setCreateExpense] = useState(true);
@@ -261,6 +263,7 @@ export function CheckoutModal({ listName, total, count, month, paymentMethods, o
         expenseId,
         store: store.trim() || null,
         paymentMethod: paymentMethod || null,
+        category: category || null,
       });
     } catch {
       setError("A compra não foi finalizada. Clique em Finalizar para tentar de novo — o gasto não será lançado duas vezes.");
@@ -297,6 +300,19 @@ export function CheckoutModal({ listName, total, count, month, paymentMethods, o
             <option value="">Selecione</option>
             {paymentMethods.map((p) => (
               <option key={p} value={p}>{p}</option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {createExpense && (
+        <Field label="Categoria do gasto">
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="w-full h-11 rounded-xl border border-line bg-surface px-3.5 text-[15px] text-ink"
+          >
+            {allCategories().map((c) => (
+              <option key={c} value={c}>{c}</option>
             ))}
           </select>
         </Field>

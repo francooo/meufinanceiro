@@ -8,16 +8,18 @@
    novo depois de uma falha não lança o gasto duas vezes. */
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { CreditCard, Store } from "lucide-react-native";
+import { CreditCard, Store, Tag } from "lucide-react-native";
 import { Sheet } from "../ui/Sheet";
 import { Field, SelectField, SwitchRow, TextField } from "../ui/fields";
 import { BigAmount, InfoNote } from "../ui/kit";
 import { fmt, monthLabel } from "../core/format";
 import { doneDateForMonth } from "../core/checklist";
 import { uid } from "../core/uid";
+import { allCategories, checkoutCategoryFor } from "../core/catalog";
 
-export default function CheckoutSheet({ visible, listName, total, count, month, paymentMethods, onClose, onConfirm }) {
+export default function CheckoutSheet({ visible, listName, kind, total, count, month, paymentMethods, onClose, onConfirm }) {
   const [expenseId] = useState(() => uid());
+  const [category, setCategory] = useState(() => checkoutCategoryFor(kind));
   const [store, setStore] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("");
   const [createExpense, setCreateExpense] = useState(true);
@@ -36,6 +38,7 @@ export default function CheckoutSheet({ visible, listName, total, count, month, 
         expenseId,
         store: store.trim() || null,
         paymentMethod: paymentMethod || null,
+        category: category || null,
       });
     } catch (err) {
       setError("A compra não foi finalizada. Toque em Finalizar para tentar de novo — o gasto não será lançado duas vezes.");
@@ -65,6 +68,11 @@ export default function CheckoutSheet({ visible, listName, total, count, month, 
       {createExpense ? (
         <Field label="Forma de pagamento" optional>
           <SelectField value={paymentMethod} options={paymentMethods} onSelect={setPaymentMethod} title="Forma de pagamento" icon={CreditCard} placeholder="Selecione" />
+        </Field>
+      ) : null}
+      {createExpense ? (
+        <Field label="Categoria do gasto">
+          <SelectField value={category} options={allCategories()} onSelect={setCategory} title="Categoria" icon={Tag} placeholder="Selecione" />
         </Field>
       ) : null}
       <InfoNote>
