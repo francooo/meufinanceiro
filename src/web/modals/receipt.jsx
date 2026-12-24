@@ -49,15 +49,31 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
   const totalN = readMoney(total);
   const discountN = String(discount).trim() === "" ? 0 : parseAmount(discount);
   const check = checkTotals(parsedItems.map((r) => ({ total: r.totalN })), discountN, totalN);
-  const rowsOk = parsedItems.length > 0 && parsedItems.every((r) => r.name.trim() && r.qtyN > 0 && r.totalN >= 0);
-  const canSave = store.trim() && /^\d{4}-\d{2}-\d{2}$/.test(date) && totalN > 0 && !Number.isNaN(discountN) && discountN >= 0 && rowsOk && !saving;
+  /* O botão nunca fica mudo: com algo a corrigir, a lista aparece no topo. */
+  const problems = [];
+  if (!store.trim()) problems.push("Informe o nome da loja.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push("Informe a data da compra.");
+  if (!(totalN > 0)) problems.push("Informe o total pago.");
+  if (Number.isNaN(discountN) || discountN < 0) problems.push("Corrija o desconto.");
+  if (!parsedItems.length) problems.push("A nota precisa de pelo menos um item.");
+  parsedItems.forEach((r, i) => {
+    const name = r.name.trim();
+    if (!name) problems.push(`Item ${i + 1}: falta o nome.`);
+    else if (!(r.qtyN > 0)) problems.push(`"${name}": quantidade inválida.`);
+    else if (!(r.totalN >= 0)) problems.push(`"${name}": valor inválido.`);
+  });
+  const [showProblems, setShowProblems] = useState(false);
   const suggested = useMemo(() => new Set(matchListItems(parsedItems, pending)), [parsedItems, pending]);
   const listChoices = pending.filter((i) => suggested.has(i.id) || marked.has(i.id));
 
   const setRow = (key, patch) => setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   const save = async () => {
-    if (!canSave) return;
+    if (saving) return;
+    if (problems.length) {
+      setShowProblems(true);
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -86,7 +102,11 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
       });
       onSaved(out, { createExpense, store: store.trim(), total: totalN });
     } catch (err) {
-      setError(err.status === 409 ? "Esta nota já foi lançada antes. Veja na lista de notas do mês da compra." : err.message || "Falha ao salvar a nota.");
+      setError(
+        err.status === 409 && /já foi lançada/i.test(err.message || "")
+          ? "Esta nota já foi lançada antes, e o gasto dela já está no mês da compra. Nada foi gravado de novo."
+          : err.message || "Falha ao salvar a nota."
+      );
     } finally {
       setSaving(false);
     }
@@ -98,8 +118,23 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
       subtitle="A IA leu a foto. Confira e corrija antes de salvar."
       onClose={onClose}
       size="lg"
-      footer={<ModalFooter onCancel={onClose} onSubmit={save} disabled={!canSave} submitLabel={saving ? "Salvando…" : "Salvar nota"} />}
+      footer={<ModalFooter onCancel={onClose} onSubmit={save} disabled={saving} submitLabel={saving ? "Salvando…" : "Salvar nota"} />}
     >
+      {error && (
+        <p role="alert" className="flex items-start gap-2 rounded-[12px] bg-tint-coral px-4 py-3 text-[14px] text-coral">
+          <AlertTriangle size={18} className="shrink-0 mt-0.5" aria-hidden /> {error}
+        </p>
+      )}
+      {showProblems && problems.length > 0 && (
+        <div role="alert" className="rounded-[12px] bg-tint-coral px-4 py-3 text-[14px] text-coral">
+          <p className="font-semibold">Falta corrigir antes de salvar:</p>
+          <ul className="mt-1 list-disc pl-5">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-[1fr_200px]">
         <Field label="Loja">
           <TextInput icon={Store} value={store} onChange={(e) => setStore(e.target.value)} maxLength={120} placeholder="Nome do mercado ou farmácia" />
@@ -246,7 +281,6 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
         </div>
       )}
 
-      {error && <p className="text-[14px] text-coral">{error}</p>}
     </Modal>
   );
 }

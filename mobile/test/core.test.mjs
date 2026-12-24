@@ -457,7 +457,7 @@ test("compras: seletor mostra a padrão primeiro e esconde arquivadas", () => {
   assert.deepEqual(listsOfKind(lists, "mercado").map((l) => l.id), ["default-mercado", "l-2"]);
 });
 
-import { checkTotals as rcCheck, matchListItems as rcMatch, guessPayment, pctLabel } from "../src/core/receipts.js";
+import { checkTotals as rcCheck, matchListItems as rcMatch, guessPayment, pctLabel, receiptProblems, savedMessage } from "../src/core/receipts.js";
 
 test("nota fiscal: soma × total, itens da lista e forma de pagamento", () => {
   assert.deepEqual(rcCheck([{ total: 11 }, { total: 29.9 }], 0.9, 40), { itemsSum: 40.9, expected: 40, diff: 0, matches: true });
@@ -526,4 +526,30 @@ test("categorias: sem cadastro valem as fixas; com cadastro, cor, ordem, arquiva
   } finally {
     setCategoryRegistry(null);
   }
+});
+
+test("nota fiscal: o Salvar diz o que falta em vez de ficar mudo", () => {
+  const ok = { store: "Zafferi", iso: "2026-12-24", totalN: 10, discountN: 0, rows: [{ name: "Leite", qtyN: 1, totalN: 10 }] };
+  assert.deepEqual(receiptProblems(ok), []);
+  const bad = receiptProblems({ store: " ", iso: null, totalN: NaN, discountN: -1, rows: [{ name: "", qtyN: 1, totalN: 1 }, { name: "Pão", qtyN: 0, totalN: 1 }, { name: "Café", qtyN: 1, totalN: NaN }] });
+  assert.deepEqual(bad, [
+    "Informe o nome da loja.",
+    "Informe a data da compra (dd/mm/aaaa).",
+    "Informe o total pago.",
+    "Corrija o desconto.",
+    "Item 1: falta o nome.",
+    '"Pão": quantidade inválida.',
+    '"Café": valor inválido.',
+  ]);
+  assert.deepEqual(receiptProblems({ ...ok, rows: [] }), ["A nota precisa de pelo menos um item."]);
+});
+
+test("nota fiscal: a confirmação diz o mês quando a compra é de outro mês", () => {
+  const body = { store: { name: "Zafferi" }, total: 351.39, date: "2026-11-30" };
+  const other = savedMessage(body, { month: "2026-11", expenseCreated: true }, "2026-12");
+  assert.match(other, /Zafferi/);
+  assert.match(other, /lançada como gasto/);
+  assert.match(other, /aparece nas notas desse mês/);
+  const same = savedMessage({ ...body, date: "2026-12-24" }, { month: "2026-12", expenseCreated: false }, "2026-12");
+  assert.doesNotMatch(same, /gasto|desse mês/);
 });
