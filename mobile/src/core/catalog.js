@@ -1,6 +1,7 @@
 /* Espelha CATS/SERASA_CATS/PAYMENT_METHOD_META de meu-caixa.jsx, mas com `icon`
    como STRING. Na web esses objetos embutem componentes do lucide-react; manter
    dado puro aqui e o que permite diffar os dois lados e, mais tarde, compartilhar. */
+import { allListTypes } from "./listTypes.js";
 export const CATS = [
   { name: "Moradia", color: "#2E7D6B", icon: "Home" },
   { name: "Educação", color: "#3B6EA5", icon: "GraduationCap" },
@@ -75,6 +76,12 @@ export const isCardsCategory = (n) => {
 const CHECKOUT_DEFAULT_ID = { mercado: "default-casa", farmacia: "default-saude" };
 const CHECKOUT_FIXED = { mercado: "Casa / Utilidades", farmacia: "Saúde" };
 export const checkoutCategoryFor = (kind) => {
+  /* Tipo cadastrado: a categoria que a pessoa escolheu para ele, se ativa. */
+  if (!CHECKOUT_FIXED[kind]) {
+    const t = allListTypes().find((x) => x.id === kind);
+    const c = t?.categoryId && REGISTRY?.find((r) => r.id === t.categoryId && !r.archived);
+    if (c) return c.name;
+  }
   const k = CHECKOUT_FIXED[kind] ? kind : "mercado";
   if (!REGISTRY) return CHECKOUT_FIXED[k];
   const r = REGISTRY.find((c) => c.id === CHECKOUT_DEFAULT_ID[k] && !c.archived);

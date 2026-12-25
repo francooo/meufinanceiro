@@ -10,6 +10,7 @@ import { VersionFooter } from "../ui/VersionFooter";
 import PaymentMethodsPanel from "./PaymentMethodsPanel";
 import CategoriesPanel from "./CategoriesPanel";
 import WalletsPanel from "./WalletsPanel";
+import ListTypesPanel from "./ListTypesPanel";
 import HouseholdPanel from "./HouseholdPanel";
 import RemindersPanel from "./RemindersPanel";
 import { initialsOf } from "../ui/shell";
@@ -80,6 +81,11 @@ export default function SettingsTab({
   onRetryWallets,
   onCreateWallet,
   onUpdateWallet,
+  listTypes,
+  listTypesError,
+  onRetryListTypes,
+  onCreateListType,
+  onUpdateListType,
   houses,
 }) {
   const { prefs, setPref } = useTheme();
@@ -121,6 +127,14 @@ export default function SettingsTab({
         onUpdate={onUpdateCategory}
       />
       <WalletsPanel wallets={wallets} error={walletError} onRetry={onRetryWallets} onCreate={onCreateWallet} onUpdate={onUpdateWallet} />
+      <ListTypesPanel
+        types={listTypes}
+        categoryRegistry={categoryRegistry}
+        error={listTypesError}
+        onRetry={onRetryListTypes}
+        onCreate={onCreateListType}
+        onUpdate={onUpdateListType}
+      />
       <RemindersPanel />
       <HouseholdPanel
         households={houses.households}

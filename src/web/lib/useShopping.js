@@ -7,8 +7,14 @@
    NOTHING. */
 import { useCallback, useRef, useState } from "react";
 import { uid } from "./format.js";
+import { setListTypeRegistry } from "./listTypes.jsx";
 
-const EMPTY = { lists: [], items: [] };
+const EMPTY = { lists: [], items: [], types: [] };
+const shape = (d) => ({
+  lists: Array.isArray(d.lists) ? d.lists : [],
+  items: Array.isArray(d.items) ? d.items : [],
+  types: Array.isArray(d.types) ? d.types : [],
+});
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -29,6 +35,8 @@ const enc = encodeURIComponent;
 
 export const shoppingApi = {
   load: () => api("/api/shopping/lists"),
+  createType: (body) => api("/api/list-types", { method: "POST", body }),
+  updateType: (id, changes) => api(`/api/list-types/${enc(id)}`, { method: "PUT", body: changes }),
   share: (id, householdId) => api(`/api/shopping/lists/${enc(id)}/share`, { method: "POST", body: { householdId } }),
   parse: (text) => api("/api/shopping/parse", { method: "POST", body: { text } }),
 };
@@ -42,13 +50,13 @@ export function useShopping({ onError }) {
     setShopState((prev) => {
       const next = typeof fn === "function" ? fn(prev) : fn;
       shopRef.current = next;
+      setListTypeRegistry(next.types);
       return next;
     });
   }, []);
 
   const load = useCallback(async () => {
-    const d = await shoppingApi.load();
-    const data = { lists: Array.isArray(d.lists) ? d.lists : [], items: Array.isArray(d.items) ? d.items : [] };
+    const data = shape(await shoppingApi.load());
     setShop(data);
     return data;
   }, [setShop]);
@@ -58,7 +66,7 @@ export function useShopping({ onError }) {
     if (pendingRef.current > 0) return null;
     const d = await shoppingApi.load();
     if (pendingRef.current > 0) return null;
-    const data = { lists: Array.isArray(d.lists) ? d.lists : [], items: Array.isArray(d.items) ? d.items : [] };
+    const data = shape(d);
     setShop(data);
     return data;
   }, [setShop]);
@@ -149,6 +157,7 @@ export function useShopping({ onError }) {
     write(
       "Não foi possível juntar as listas",
       (s) => ({
+        ...s,
         lists: s.lists.map((l) => (l.id === fromId && !fromId.startsWith("default-") ? { ...l, archivedAt: today() } : l)),
         items: s.items.map((i) => (i.listId === fromId ? { ...i, listId: intoId } : i)),
       }),
@@ -168,7 +177,18 @@ export function useShopping({ onError }) {
     return out;
   };
 
+  /* Tipos de lista (Configurações): gravam e recarregam tudo. Lançam em falha. */
+  const createType = async (body) => {
+    await shoppingApi.createType(body);
+    await load();
+  };
+  const updateType = async (id, changes) => {
+    await shoppingApi.updateType(id, changes);
+    await load();
+  };
+
   return {
+    createType, updateType,
     refresh, shareList,
     shop, load, createItem, updateItem, deleteItem, toggleCart, toggleDone, moveItems, undoMove,
     createList, updateList, mergeLists, undoMerge, checkout,

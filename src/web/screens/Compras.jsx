@@ -4,7 +4,10 @@
    Toda escrita é por item (lib/useShopping.js). O item pendente aparece todo
    mês; o comprado aparece só no mês em que foi comprado (wishesForMonth).
    "Modo Mercado" troca a lista pela visão de carrinho: marcar no carrinho,
-   preço da etiqueta, total, orçamento e Finalizar compra. */
+   preço da etiqueta, total, orçamento e Finalizar compra.
+
+   Os tipos de lista cadastrados (Pet shop, Construção...) usam esta mesma
+   tela: `kind` é o id do tipo e não há lista padrão. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArrowRightLeft, Camera, Check, ChevronDown, Home, Info, ListPlus, Merge, Pencil, Pill, Plus, ShoppingBasket, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
 import { ActionMenu, Button, Checkbox, EmptyState, IconAction, IconBubble, Meter, PageHeader, Panel, PanelTitle } from "../ui/core.jsx";
@@ -15,11 +18,13 @@ import { budgetState, cartTotals, defaultListId, formatQty, formatSize, isDefaul
 import { BigAmount, SelectionBanner, SummaryLabel, SummaryMeta } from "./shared.jsx";
 import { receiptsApi } from "../lib/receipts.js";
 import { CheckoutModal, ListPickerModal, ShoppingItemModal, ShoppingListModal, ShoppingParseModal } from "../modals/shopping.jsx";
+import { BUILTIN_KINDS, customTabs, kindMeta, listTypeIconFor } from "../lib/listTypes.jsx";
 
-const KIND = {
-  mercado: { title: "Mercado", subtitle: "Suas listas de compras", icon: ShoppingCart, rowIcon: ShoppingBasket },
-  farmacia: { title: "Farmácia", subtitle: "Remédios e itens de cuidado", icon: Pill, rowIcon: Pill },
+const KIND_ICONS = {
+  mercado: { icon: ShoppingCart, rowIcon: ShoppingBasket },
+  farmacia: { icon: Pill, rowIcon: Pill },
 };
+const iconsOf = (meta) => KIND_ICONS[meta.id] || { icon: listTypeIconFor(meta.icon), rowIcon: listTypeIconFor(meta.icon) };
 
 /* Casa (fase 3): lista compartilhada recarrega sozinha enquanto está aberta. */
 const SHARE_POLL_MS = 15000;
@@ -112,9 +117,12 @@ function ShelfPrice({ item, onCommit }) {
 }
 
 export default function Compras({ kind, shop, actions, month, paymentMethods, showToast, selecting, isSelected, onToggleSelect, households, me }) {
-  const cfg = KIND[kind];
+  const meta = kindMeta(kind, shop.types);
+  const cfg = { title: meta.name, subtitle: meta.subtitle, ...iconsOf(meta) };
   const lists = useMemo(() => listsOfKind(shop.lists, kind), [shop.lists, kind]);
-  const [activeId, setActiveId] = useState(defaultListId(kind));
+  /* Tipo cadastrado não tem lista padrão: abre a primeira. */
+  const homeId = meta.builtin ? defaultListId(kind) : null;
+  const [activeId, setActiveId] = useState(homeId);
   const active = lists.find((l) => l.id === activeId) || lists[0] || null;
   const listId = active?.id;
   const items = useMemo(() => shop.items.filter((i) => i.listId === listId), [shop.items, listId]);
@@ -174,13 +182,14 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
 
   const targets = useMemo(
     () =>
-      [...listsOfKind(shop.lists, "mercado"), ...listsOfKind(shop.lists, "farmacia")]
+      [...BUILTIN_KINDS, ...customTabs(shop.types, shop.lists).map((t) => t.id)]
+        .flatMap((k) => listsOfKind(shop.lists, k))
         .filter((l) => l.id !== listId)
         .map((l) => {
-          const label = l.kind === kind ? l.name : `${l.name} (${KIND[l.kind].title})`;
+          const label = l.kind === kind ? l.name : `${l.name} (${kindMeta(l.kind, shop.types).name})`;
           return { value: l.id, label: l.householdName ? `${label} · ${l.householdName}` : label };
         }),
-    [shop.lists, listId, kind]
+    [shop.lists, shop.types, listId, kind]
   );
   const nameOf = (id) => shop.lists.find((l) => l.id === id)?.name || "outra lista";
   const selectedHere = selecting ? items.filter((i) => isSelected(i.id)) : [];
@@ -215,7 +224,7 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
     const id = listId;
     const name = active.name;
     await actions.updateList(id, { archived: true });
-    setActiveId(defaultListId(kind));
+    setActiveId(homeId);
     showToast(`Lista “${name}” arquivada`, null, () => fire(actions.updateList(id, { archived: false }).then(() => setActiveId(id))));
   };
 
@@ -270,7 +279,7 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
         actions={
           market ? (
             <Button variant="secondary" icon={X} size="lg" onClick={() => setMarket(false)}>Sair do Modo Mercado</Button>
-          ) : (
+          ) : !active ? null : (
             <>
               <Button icon={Plus} size="lg" onClick={() => setItemModal({ item: null })}>Novo item</Button>
               <Button variant="secondary" icon={Sparkles} size="lg" onClick={() => setParseOpen(true)}>Texto</Button>
@@ -315,7 +324,16 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
         </div>
       )}
 
-      {market ? (
+      {!active && !market ? (
+        <Panel>
+          <EmptyState
+            icon={cfg.icon}
+            title={`Nenhuma lista de ${cfg.title} ainda.`}
+            text="Crie a primeira lista para começar a anotar os itens."
+            action={<Button icon={ListPlus} onClick={() => setListModal({ list: null })}>Criar lista</Button>}
+          />
+        </Panel>
+      ) : market ? (
         <>
           <Panel className="mb-4">
             {pending.length === 0 ? <p className="py-4 text-[15px] text-muted">Nada pendente nesta lista.</p> : null}
@@ -430,7 +448,7 @@ export default function Compras({ kind, shop, actions, month, paymentMethods, sh
       )}
 
       {itemModal && <ShoppingItemModal key={itemModal.item?.id || "novo"} kind={kind} item={itemModal.item} onClose={() => setItemModal(null)} onSave={saveItem} />}
-      {listModal && <ShoppingListModal kind={kind} list={listModal.list} onClose={() => setListModal(null)} onSave={(d) => fire(saveList(d))} />}
+      {listModal && <ShoppingListModal kind={kind} typeName={meta.builtin ? null : cfg.title} list={listModal.list} onClose={() => setListModal(null)} onSave={(d) => fire(saveList(d))} />}
       {picker && (
         <ListPickerModal
           title={picker.mode === "merge" ? `Juntar “${active?.name}” em…` : picker.mode === "share" ? `Compartilhar “${active?.name}” com…` : "Mover para…"}

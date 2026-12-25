@@ -17,7 +17,9 @@ export const SECTIONS = [
   { id: "dividas", label: "Dívidas", icon: BarChart3, tabs: ["serasa"] },
   { id: "mais", label: "Mais", icon: MoreHorizontal, tabs: ["desejos", "mercado", "farmacia", "config"] },
 ];
-export const sectionOfTab = (t) => SECTIONS.find((s) => s.tabs.includes(t)) || SECTIONS[0];
+/* As abas dos tipos de lista cadastrados ("lista:<id>") ficam em Mais. */
+export const sectionOfTab = (t) =>
+  String(t || "").startsWith("lista:") ? SECTIONS[4] : SECTIONS.find((s) => s.tabs.includes(t)) || SECTIONS[0];
 
 /* Altura da barra sem o inset do sistema; FAB, barra de soma e aviso ficam acima. */
 export const TAB_BAR_HEIGHT = 66;

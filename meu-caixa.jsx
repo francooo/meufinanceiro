@@ -34,6 +34,8 @@ import Parcelados from "./src/web/screens/Parcelados.jsx";
 import PaymentMethodsPanel from "./src/web/screens/PaymentMethodsPanel.jsx";
 import CategoriesPanel from "./src/web/screens/CategoriesPanel.jsx";
 import WalletsPanel from "./src/web/screens/WalletsPanel.jsx";
+import ListTypesPanel from "./src/web/screens/ListTypesPanel.jsx";
+import { customTabs, isBuiltinKind, isListTab, kindOfTab, tabOfKind } from "./src/web/lib/listTypes.jsx";
 import { setWalletRegistry, walletNames, walletPrefId, walletTotals } from "./src/web/lib/wallets.jsx";
 import { installmentChanges } from "./src/web/lib/installments.js";
 import { doneDateForMonth, wishesForMonth } from "./src/web/lib/wishes.js";
@@ -51,6 +53,8 @@ const SELECTION_SOURCES = {
   wish: { direction: -1, one: "desejo", many: "desejos" },
   mercado: { direction: -1, one: "item de mercado", many: "itens de mercado" },
   farmacia: { direction: -1, one: "item de farmácia", many: "itens de farmácia" },
+  /* Itens das listas dos tipos cadastrados (Pet shop, Construção...). */
+  lista: { direction: -1, one: "item de lista", many: "itens de lista" },
   serasa: { direction: -1, one: "dívida", many: "dívidas" },
 };
 const selKey = (kind, id) => `${kind}:${id}`;
@@ -70,8 +74,18 @@ const SECTIONS = [
   { id: "listas", label: "Desejos", icon: Heart, tabs: [["desejos", "Desejos"]] },
 ];
 const SETTINGS_SECTION = { id: "config", label: "Configurações", icon: Settings, tabs: [["config", "Configurações"]] };
+/* As páginas dos tipos de lista cadastrados ("lista:<id>") ficam em Mercado. */
 const sectionOfTab = (t) =>
-  [...SECTIONS, SETTINGS_SECTION].find((s) => s.tabs.some(([id]) => id === t)) || SECTIONS[0];
+  String(t || "").startsWith("lista:")
+    ? SECTIONS.find((s) => s.id === "mercado")
+    : [...SECTIONS, SETTINGS_SECTION].find((s) => s.tabs.some(([id]) => id === t)) || SECTIONS[0];
+/* O menu com os tipos cadastrados logo depois de Farmácia. */
+const sectionsWithTypes = (typeTabs) =>
+  SECTIONS.map((s) =>
+    s.id !== "mercado"
+      ? s
+      : { ...s, tabs: [...s.tabs.slice(0, 2), ...typeTabs.map((t) => [tabOfKind(t.id), t.name]), ...s.tabs.slice(2)] }
+  );
 
 // Tema inicial: o que a pessoa escolheu da última vez ou, sem escolha, o do sistema.
 const initialTheme = () => {
@@ -414,8 +428,17 @@ export default function App() {
   /* Casas: carregadas ao abrir Configurações ou as listas. A falha fica em
      houses.error e aparece no painel Casa com "Tentar novamente". */
   useEffect(() => {
-    if (tab === "config" || tab === "mercado" || tab === "farmacia") housesLoad().catch((err) => console.warn("casas:", err.message));
+    if (tab === "config" || isListTab(tab)) housesLoad().catch((err) => console.warn("casas:", err.message));
   }, [tab, housesLoad]);
+
+  /* Páginas dos tipos de lista cadastrados (Configurações > Tipos de lista). A
+     página de um tipo arquivado (ou de uma casa de onde a pessoa saiu) volta
+     para Mercado — só depois de as listas chegarem (as padrão sempre vêm). */
+  const typeTabs = useMemo(() => customTabs(shopping.shop.types, shopping.shop.lists), [shopping.shop.types, shopping.shop.lists]);
+  const typesLoaded = shopping.shop.lists.length > 0;
+  useEffect(() => {
+    if (typesLoaded && tab.startsWith("lista:") && !typeTabs.some((t) => tabOfKind(t.id) === tab)) setTab("mercado");
+  }, [typesLoaded, tab, typeTabs]);
   const [modal, setModal] = useState(null); // {mode:'expense'|'income'|'wish'|'mercado'|'farmacia', item|null}
   const [confirmState, setConfirmState] = useState(null); // {kind, payload}
   const [scopeState, setScopeState] = useState(null); // parcela: {kind: "edit"|"delete", item, data?, changes?}
@@ -732,6 +755,7 @@ export default function App() {
         ["wish", wishlist],
         ["mercado", shopping.shop.items.filter((i) => i.kind === "mercado").map((i) => ({ id: i.id, value: itemTotal(i) }))],
         ["farmacia", shopping.shop.items.filter((i) => i.kind === "farmacia").map((i) => ({ id: i.id, value: itemTotal(i) }))],
+        ["lista", shopping.shop.items.filter((i) => !isBuiltinKind(i.kind)).map((i) => ({ id: i.id, value: itemTotal(i) }))],
         ["serasa", serasa],
       ];
       for (const [kind, list] of buckets) {
@@ -1298,6 +1322,7 @@ export default function App() {
   if (!loaded) return <LoadingScreen />;
 
   const section = sectionOfTab(tab);
+  const navSections = sectionsWithTypes(typeTabs);
   const homeWallet = pickWallet(wallets, wallet);
   const homeSobra = homeWallet.recebido - homeWallet.gasto;
   const closeModal = () => setModal(null);
@@ -1312,6 +1337,7 @@ export default function App() {
     <div className="min-h-screen tabular-nums font-brand bg-canvas text-ink">
       <Sidebar
         tab={tab}
+        sections={navSections}
         onSelectSection={goSection}
         onSelectTab={(t) => {
           setTab(t);
@@ -1479,16 +1505,16 @@ export default function App() {
 
             {tab === "despensa" && <Despensa lists={shopping.shop.lists} onAddToList={(listId, item) => shopping.createItem(listId, item)} />}
 
-            {(tab === "mercado" || tab === "farmacia") && (
+            {isListTab(tab) && (
               <Compras
                 key={tab}
-                kind={tab}
+                kind={kindOfTab(tab)}
                 shop={shopping.shop}
                 actions={{ ...shopping, checkout: checkoutShopping }}
                 month={month}
                 paymentMethods={allPaymentMethods(extraPaymentMethods)}
                 showToast={showToast}
-                {...selectionProps(tab)}
+                {...selectionProps(isBuiltinKind(tab) ? tab : "lista")}
                 households={houses.households}
                 me={houses.me || email}
               />
@@ -1505,6 +1531,14 @@ export default function App() {
                   paymentPanel={<PaymentMethodsPanel registry={paymentRegistry} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} />}
                   categoriesPanel={<CategoriesPanel registry={categoryRegistry} onCreate={createCategory} onUpdate={updateCategory} />}
                   walletsPanel={<WalletsPanel wallets={walletRegistry} onCreate={createWallet} onUpdate={updateWallet} />}
+                  listTypesPanel={
+                    <ListTypesPanel
+                      types={shopping.shop.lists.length > 0 ? shopping.shop.types.filter((t) => t.mine !== false) : null}
+                      categoryRegistry={categoryRegistry}
+                      onCreate={shopping.createType}
+                      onUpdate={shopping.updateType}
+                    />
+                  }
                   householdPanel={<HouseholdPanel houses={houses} />}
                 />
               </>
@@ -1811,7 +1845,7 @@ function LoginScreen({ onLogin }) {
 
 /* ---------- estrutura da web: menu lateral e barra superior ---------- */
 // A seção ativa abre os sub-itens (Lançamentos → Gastos/Ganhos…), como no kit.
-function SidebarNav({ tab, onSelectSection, onSelectTab }) {
+function SidebarNav({ tab, sections = SECTIONS, onSelectSection, onSelectTab }) {
   const active = sectionOfTab(tab).id;
   const item = (s) => {
     const Icon = s.icon;
@@ -1866,7 +1900,7 @@ function SidebarNav({ tab, onSelectSection, onSelectTab }) {
         </span>
         <span className="text-[19px] font-bold text-white tracking-tight">Meu financeiro</span>
       </div>
-      <nav className="space-y-1.5">{SECTIONS.map(item)}</nav>
+      <nav className="space-y-1.5">{sections.map(item)}</nav>
       <div className="mt-auto pt-6 border-t border-white/10">{item(SETTINGS_SECTION)}</div>
     </div>
   );
@@ -2183,7 +2217,7 @@ function DeleteAccountDialog({ email, onClose, onConfirm }) {
   );
 }
 
-function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel, categoriesPanel, walletsPanel, householdPanel }) {
+function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel, categoriesPanel, walletsPanel, listTypesPanel, householdPanel }) {
   const [deleting, setDeleting] = useState(false);
   return (
     <div className="grid gap-4 max-w-3xl">
@@ -2202,6 +2236,7 @@ function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPane
       {paymentPanel}
       {categoriesPanel}
       {walletsPanel}
+      {listTypesPanel}
       {householdPanel}
       <Panel>
         <h2 className="font-display font-semibold text-[22px] mb-1 text-heading">Celular</h2>

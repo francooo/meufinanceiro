@@ -120,7 +120,7 @@ export function ShoppingItemModal({ kind, item, onClose, onSave }) {
 }
 
 /* ---------- lista: nova, renomear, orçamento ---------- */
-export function ShoppingListModal({ kind, list, onClose, onSave }) {
+export function ShoppingListModal({ kind, typeName, list, onClose, onSave }) {
   const [name, setName] = useState(list?.name || "");
   const [budget, setBudget] = useState(list?.budget ? amountToInput(list.budget) : "");
   const amount = budget.trim() === "" ? null : parseAmount(budget);
@@ -129,7 +129,7 @@ export function ShoppingListModal({ kind, list, onClose, onSave }) {
   return (
     <Modal
       title={list ? "Editar lista" : "Nova lista"}
-      subtitle={kind === "farmacia" ? "Uma lista de farmácia." : "Ex.: Churrasco, Mês, Festa."}
+      subtitle={typeName ? `Uma lista de ${typeName}.` : kind === "farmacia" ? "Uma lista de farmácia." : "Ex.: Churrasco, Mês, Festa."}
       onClose={onClose}
       size="sm"
       footer={<ModalFooter onCancel={onClose} onSubmit={() => canSave && onSave({ name: name.trim(), budget: amount || null })} disabled={!canSave} submitLabel={list ? "Salvar" : "Criar lista"} />}
