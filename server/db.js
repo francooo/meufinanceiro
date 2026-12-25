@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { CHECKOUT_CATEGORY as RECEIPT_CATEGORY } from "./shopping-core.js";
 import { LIST_KINDS, DEFAULT_LIST_NAME, CHECKOUT_CATEGORY, defaultListId, parseQuantityText, sumItems } from "./shopping-core.js";
 import { DEFAULT_CATEGORIES, CATEGORY_FALLBACK, roleOf, activeNames } from "./categories-core.js";
+import { DEFAULT_WALLETS, WALLET_FALLBACK, WALLET_IDS_SQL, resolveWalletIds, legacyFlags } from "./wallets-core.js";
 
 const { Pool } = pg;
 
@@ -68,8 +69,25 @@ function legacyOwner() {
 
 /* Chave arbitraria para o advisory lock da migracao. */
 const MIGRATION_LOCK = 724_310_552;
+/* Troque a cada mudança de esquema. Com ela gravada, o cold start não roda a
+   migração: os ALTER TABLE ... IF NOT EXISTS pegam trava exclusiva da tabela
+   mesmo sem ter o que fazer, e seguravam essa trava até o fim da transação
+   enquanto outra instância já atendia pedidos — o "deadlock detected" do
+   GET /api/data (24/12/2026). */
+const SCHEMA_VERSION = "schema_2026_12_24_carteiras";
 
-export async function migrate() {
+async function schemaIsCurrent() {
+  try {
+    const { rowCount } = await pool.query("SELECT 1 FROM app_migrations WHERE id = $1", [SCHEMA_VERSION]);
+    return rowCount > 0;
+  } catch (err) {
+    if (err.code === "42P01") return false; // banco novo: a tabela ainda não existe
+    throw err;
+  }
+}
+
+export async function migrate({ force = false } = {}) {
+  if (!force && (await schemaIsCurrent())) return;
   const month = currentMonth();
   const client = await pool.connect();
   try {
@@ -305,7 +323,9 @@ export async function migrate() {
     await migrateHouseholds(client);
     await migratePantry(client);
     await migrateCategories(client);
+    await migrateWallets(client);
     await runOnce(client, "shopping_qty_v1", backfillShoppingQty);
+    await client.query("INSERT INTO app_migrations (id) VALUES ($1) ON CONFLICT DO NOTHING", [SCHEMA_VERSION]);
 
     await client.query("COMMIT");
   } catch (err) {
@@ -453,6 +473,27 @@ async function migrateCategories(client) {
     );
   `);
   await client.query("CREATE UNIQUE INDEX IF NOT EXISTS categories_user_scope_name_idx ON categories (user_email, scope, lower(name))");
+}
+
+/* Cadastro de carteiras por conta (wallets-core.js). wallet_ids nulo = linha
+   anterior às carteiras: quem lê deriva as padrão das booleanas. */
+async function migrateWallets(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS wallets (
+      user_email  TEXT NOT NULL,
+      id          TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      color       TEXT NOT NULL,
+      icon        TEXT NOT NULL,
+      archived_at TIMESTAMPTZ DEFAULT NULL,
+      order_index INTEGER DEFAULT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_email, id)
+    );
+  `);
+  await client.query("CREATE UNIQUE INDEX IF NOT EXISTS wallets_user_name_idx ON wallets (user_email, lower(name))");
+  await client.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS wallet_ids TEXT[] DEFAULT NULL");
+  await client.query("ALTER TABLE incomes ADD COLUMN IF NOT EXISTS wallet_ids TEXT[] DEFAULT NULL");
 }
 
 async function migratePantry(client) {
@@ -708,7 +749,8 @@ async function syncGroupsInto(client, u, target, onlyGroups = null) {
     `SELECT DISTINCT ON (installment_group)
             installment_group AS "group", month, installment_number AS "number", installment_total AS "total",
             description, category, value, note, due_date AS "dueDate", purchase_total AS "purchaseTotal",
-            paid_with_voucher AS "paidWithVoucher", paid_with_clt_pj AS "paidWithCltPj", payment_method AS "paymentMethod"
+            paid_with_voucher AS "paidWithVoucher", paid_with_clt_pj AS "paidWithCltPj", payment_method AS "paymentMethod",
+            ${WALLET_IDS_SQL.expense}
        FROM expenses
       WHERE user_email = $1 AND installment_group IS NOT NULL AND month < $2
         AND installment_total IS NOT NULL AND installment_number IS NOT NULL
@@ -757,8 +799,7 @@ async function syncGroupsInto(client, u, target, onlyGroups = null) {
       installmentNumber: number,
       installmentGroup: e.group,
       purchaseTotal: e.purchaseTotal ?? null,
-      paidWithVoucher: e.paidWithVoucher,
-      paidWithCltPj: e.paidWithCltPj,
+      walletIds: e.walletIds,
       paymentMethod: e.paymentMethod,
     });
     created++;
@@ -943,6 +984,7 @@ export async function deleteUserData(email) {
     await client.query("DELETE FROM payment_methods WHERE user_email = $1", [u]);
     await client.query("DELETE FROM shopping_lists WHERE user_email = $1", [u]);
     await client.query("DELETE FROM categories WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM wallets WHERE user_email = $1", [u]);
     /* Casas: sai de todas (a ultima pessoa a sair leva a casa junto) e o
        e-mail some do "quem adicionou" dos itens que ficam com os outros. */
     const { rows: houses } = await client.query("SELECT household_id FROM household_members WHERE user_email = $1", [u]);
@@ -994,14 +1036,14 @@ export async function getData(email, month) {
             installment_total AS "installmentTotal", installment_number AS "installmentNumber",
             purchase_total AS "purchaseTotal", installment_group AS "installmentGroup", priority,
             order_index AS "order", paid_with_voucher AS "paidWithVoucher", paid_with_clt_pj AS "paidWithCltPj",
-            payment_method AS "paymentMethod", created_at AS "createdAt"
+            payment_method AS "paymentMethod", created_at AS "createdAt", ${WALLET_IDS_SQL.expense}
      FROM expenses WHERE user_email = $1 AND month = $2 ORDER BY category, order_index NULLS LAST, description`,
     [u, month]
   );
   const { rows: incomes } = await pool.query(
     `SELECT id, source, value, note, recurrent, receipt_date AS "receiptDate",
             voucher_income AS "voucherIncome", clt_pj_income AS "cltPjIncome",
-            order_index AS "order", created_at AS "createdAt"
+            order_index AS "order", created_at AS "createdAt", ${WALLET_IDS_SQL.income}
      FROM incomes WHERE user_email = $1 AND month = $2 ORDER BY order_index NULLS LAST, source`,
     [u, month]
   );
@@ -1017,10 +1059,14 @@ export async function getData(email, month) {
   };
 }
 
-async function insertExpense(client, u, month, e) {
+/* `previousWallets`: as carteiras que a linha tinha antes de o mês ser
+   regravado (resolveWalletIds). */
+async function insertExpense(client, u, month, e, previousWallets = null) {
+  const walletIds = resolveWalletIds(e, "expense", previousWallets);
+  const flags = legacyFlags(walletIds, "expense");
   await client.query(
-    `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, paid_at, due_date, installment_total, installment_number, purchase_total, order_index, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group, priority)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+    `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, paid_at, due_date, installment_total, installment_number, purchase_total, order_index, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group, priority, wallet_ids)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
     [
       u,
       e.id,
@@ -1036,21 +1082,24 @@ async function insertExpense(client, u, month, e) {
       e.installmentNumber ?? null,
       e.purchaseTotal ?? null,
       e.order ?? null,
-      !!e.paidWithVoucher,
-      !!e.paidWithCltPj,
+      flags.paidWithVoucher,
+      flags.paidWithCltPj,
       e.paymentMethod ? cut(e.paymentMethod, T.short) : null,
       e.createdAt || new Date().toISOString(),
       e.installmentTotal != null && e.installmentGroup ? cut(e.installmentGroup, MAX_ID_LENGTH) : null,
       !!e.priority,
+      walletIds,
     ]
   );
 }
 
-async function insertIncome(client, u, month, i) {
+async function insertIncome(client, u, month, i, previousWallets = null) {
+  const walletIds = resolveWalletIds(i, "income", previousWallets);
+  const flags = legacyFlags(walletIds, "income");
   await client.query(
-    `INSERT INTO incomes (user_email, id, source, value, note, month, recurrent, receipt_date, voucher_income, clt_pj_income, order_index, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-    [u, i.id, cut(i.source, T.title), Number(i.value) || 0, cut(i.note, T.note), month, !!i.recurrent, i.receiptDate || null, !!i.voucherIncome, !!i.cltPjIncome, i.order ?? null, i.createdAt || new Date().toISOString()]
+    `INSERT INTO incomes (user_email, id, source, value, note, month, recurrent, receipt_date, voucher_income, clt_pj_income, order_index, created_at, wallet_ids)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [u, i.id, cut(i.source, T.title), Number(i.value) || 0, cut(i.note, T.note), month, !!i.recurrent, i.receiptDate || null, flags.voucherIncome, flags.cltPjIncome, i.order ?? null, i.createdAt || new Date().toISOString(), walletIds]
   );
 }
 
@@ -1074,10 +1123,16 @@ export async function replaceMonthData(email, month, expenses, incomes) {
     await lockUser(client, u);
     await client.query("INSERT INTO months (user_email, month) VALUES ($1, $2) ON CONFLICT DO NOTHING", [u, month]);
     const { rows: existing } = await client.query(
-      `SELECT id, installment_group AS g, installment_number AS n, priority FROM expenses
+      `SELECT id, installment_group AS g, installment_number AS n, priority, wallet_ids AS w FROM expenses
         WHERE user_email = $1 AND month = $2`,
       [u, month]
     );
+    const { rows: existingIncomes } = await client.query(
+      "SELECT id, wallet_ids AS w FROM incomes WHERE user_email = $1 AND month = $2",
+      [u, month]
+    );
+    const walletsBefore = new Map(existing.map((r) => [r.id, r.w]));
+    const incomeWalletsBefore = new Map(existingIncomes.map((r) => [r.id, r.w]));
     const before = existing.filter((r) => r.g != null);
     const previous = new Map(before.map((r) => [r.id, r.g]));
     const priorityBefore = new Map(existing.map((r) => [r.id, r.priority]));
@@ -1087,10 +1142,10 @@ export async function replaceMonthData(email, month, expenses, incomes) {
     for (const e of expenses) {
       const installmentGroup = groupOf(e, previous);
       const priority = typeof e.priority === "boolean" ? e.priority : !!priorityBefore.get(e.id);
-      await insertExpense(client, u, month, { ...e, installmentGroup, priority });
+      await insertExpense(client, u, month, { ...e, installmentGroup, priority }, walletsBefore.get(e.id));
       if (installmentGroup) kept.add(`${installmentGroup}|${e.installmentNumber}`);
     }
-    for (const i of incomes) await insertIncome(client, u, month, i);
+    for (const i of incomes) await insertIncome(client, u, month, i, incomeWalletsBefore.get(i.id));
     /* parcela que saiu do mes sem ir para outro = apagada de proposito ("so
        esta"): a sincronizacao nao a traz de volta */
     for (const r of before) {
@@ -1107,6 +1162,94 @@ export async function replaceMonthData(email, month, expenses, incomes) {
       }
     }
     return syncForwardFrom(client, u, month);
+  });
+}
+
+/* ---------- cadastro de carteiras ----------
+   Cada conta recebe as duas padrão (CLT/PJ e Vale-alimentação, id fixo) no
+   primeiro acesso. Os lançamentos guardam o id, não o nome: renomear não mexe
+   em gasto nenhum. Arquivar tira dos seletores e da Sobra; o histórico fica. */
+async function ensureWallets(q, u) {
+  const d = DEFAULT_WALLETS;
+  await q.query(
+    `INSERT INTO wallets (user_email, id, name, color, icon, order_index)
+     SELECT $1, d.id, d.name, d.color, d.icon, d.ord
+       FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::int[]) AS d(id, name, color, icon, ord)
+     ON CONFLICT DO NOTHING`,
+    [u, d.map((w) => w.id), d.map((w) => w.name), d.map((w) => w.color), d.map((w) => w.icon), d.map((_, i) => i)]
+  );
+}
+
+export async function getWallets(email) {
+  const u = normalizeEmail(email);
+  await ensureWallets(pool, u);
+  const { rows } = await pool.query(
+    `SELECT id, name, color, icon, archived_at IS NOT NULL AS archived
+       FROM wallets WHERE user_email = $1
+      ORDER BY archived_at IS NOT NULL, order_index NULLS LAST, lower(name)`,
+    [u]
+  );
+  return rows;
+}
+
+/* Cria uma carteira. Id repetido (o mesmo envio de novo) devolve o mesmo id;
+   o mesmo nome arquivado volta a valer; ativo é conflito. */
+export async function createWallet(email, { id, name, color, icon }) {
+  const u = normalizeEmail(email);
+  const clean = String(name || "").trim().slice(0, 40);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    await ensureWallets(client, u);
+    if (id) {
+      const { rowCount } = await client.query("SELECT 1 FROM wallets WHERE user_email = $1 AND id = $2", [u, id]);
+      if (rowCount > 0) return id;
+    }
+    const { rows: same } = await client.query(
+      "SELECT id, archived_at FROM wallets WHERE user_email = $1 AND lower(name) = lower($2)",
+      [u, clean]
+    );
+    if (same[0] && !same[0].archived_at) throw new ConflictError("Já existe uma carteira com esse nome.");
+    if (same[0]) {
+      await client.query(
+        "UPDATE wallets SET archived_at = NULL, color = COALESCE($3, color), icon = COALESCE($4, icon) WHERE user_email = $1 AND id = $2",
+        [u, same[0].id, color || null, icon || null]
+      );
+      return same[0].id;
+    }
+    const { rows: max } = await client.query("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM wallets WHERE user_email = $1", [u]);
+    const newId = id || randomUUID();
+    await client.query(
+      "INSERT INTO wallets (user_email, id, name, color, icon, order_index) VALUES ($1, $2, $3, $4, $5, $6)",
+      [u, newId, clean, color || WALLET_FALLBACK.color, icon || WALLET_FALLBACK.icon, max[0].n]
+    );
+    return newId;
+  });
+}
+
+export async function updateWallet(email, id, { name, color, icon, archived }) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    await ensureWallets(client, u);
+    const { rowCount } = await client.query("SELECT 1 FROM wallets WHERE user_email = $1 AND id = $2", [u, id]);
+    if (rowCount === 0) throw new NotFoundError("Carteira não encontrada.");
+    if (typeof name === "string" && name.trim()) {
+      const clean = name.trim().slice(0, 40);
+      const { rowCount: clash } = await client.query(
+        "SELECT 1 FROM wallets WHERE user_email = $1 AND lower(name) = lower($2) AND id <> $3",
+        [u, clean, id]
+      );
+      if (clash > 0) throw new ConflictError("Já existe uma carteira com esse nome.");
+      await client.query("UPDATE wallets SET name = $3 WHERE user_email = $1 AND id = $2", [u, id, clean]);
+    }
+    if (color) await client.query("UPDATE wallets SET color = $3 WHERE user_email = $1 AND id = $2", [u, id, color]);
+    if (icon) await client.query("UPDATE wallets SET icon = $3 WHERE user_email = $1 AND id = $2", [u, id, icon]);
+    if (typeof archived === "boolean") {
+      await client.query(
+        `UPDATE wallets SET archived_at = ${archived ? "COALESCE(archived_at, now())" : "NULL"} WHERE user_email = $1 AND id = $2`,
+        [u, id]
+      );
+    }
   });
 }
 
@@ -1322,7 +1465,7 @@ export async function createMonth(email, newMonth) {
                 installment_total AS "installmentTotal", installment_number AS "installmentNumber",
                 purchase_total AS "purchaseTotal",
                 order_index AS "order", paid_with_voucher AS "paidWithVoucher", paid_with_clt_pj AS "paidWithCltPj",
-                payment_method AS "paymentMethod"
+                payment_method AS "paymentMethod", ${WALLET_IDS_SQL.expense}
          FROM expenses
          WHERE user_email = $1 AND month = $2
            AND (recurrent = true OR (installment_total IS NOT NULL AND installment_group IS NULL))`,
@@ -1348,14 +1491,13 @@ export async function createMonth(email, newMonth) {
              cartao, mas a edicao precisa reabrir com o valor certo. */
           purchaseTotal: isInstallment ? e.purchaseTotal ?? null : null,
           order: e.order ?? null,
-          paidWithVoucher: e.paidWithVoucher,
-          paidWithCltPj: e.paidWithCltPj,
+          walletIds: e.walletIds,
           paymentMethod: e.paymentMethod,
         });
       }
 
       const { rows: recurIncomes } = await client.query(
-        `SELECT source, value, note, receipt_date AS "receiptDate", voucher_income AS "voucherIncome", clt_pj_income AS "cltPjIncome"
+        `SELECT source, value, note, receipt_date AS "receiptDate", ${WALLET_IDS_SQL.income}
          FROM incomes WHERE user_email = $1 AND month = $2 AND recurrent = true`,
         [u, sourceMonth]
       );
@@ -1367,8 +1509,7 @@ export async function createMonth(email, newMonth) {
           note: i.note,
           recurrent: true,
           receiptDate: addMonthsToDate(i.receiptDate, gap),
-          voucherIncome: i.voucherIncome,
-          cltPjIncome: i.cltPjIncome,
+          walletIds: i.walletIds,
         });
       }
     }
@@ -2166,19 +2307,21 @@ export async function createExpenseItem(email, month, e) {
   const group = installmentTotal == null ? null
     : typeof e.installmentGroup === "string" && e.installmentGroup ? e.installmentGroup
     : installmentNumber == null || installmentNumber === 1 ? e.id : null;
+  const walletIds = resolveWalletIds(e, "expense");
+  const flags = legacyFlags(walletIds, "expense");
   return inTransaction(async (client) => {
     await lockUser(client, u);
     const { rowCount } = await client.query(
-      `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, due_date, installment_total, installment_number, purchase_total, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group, priority)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+      `INSERT INTO expenses (user_email, id, description, category, value, note, month, recurrent, due_date, installment_total, installment_number, purchase_total, paid_with_voucher, paid_with_clt_pj, payment_method, created_at, installment_group, priority, wallet_ids)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
        ON CONFLICT (user_email, id) DO NOTHING`,
       [
         u, e.id, cut(e.description, T.title), e.category == null ? null : cut(e.category, T.short),
         Number(e.value) || 0, cut(e.note, T.note), month, !!e.recurrent, optionalDate(e.dueDate),
         installmentTotal, installmentNumber,
         Number.isFinite(e.purchaseTotal) ? e.purchaseTotal : null,
-        !!e.paidWithVoucher, !!e.paidWithCltPj, e.paymentMethod ? cut(e.paymentMethod, T.short) : null,
-        new Date().toISOString(), group ? cut(group, MAX_ID_LENGTH) : null, e.priority === true,
+        flags.paidWithVoucher, flags.paidWithCltPj, e.paymentMethod ? cut(e.paymentMethod, T.short) : null,
+        new Date().toISOString(), group ? cut(group, MAX_ID_LENGTH) : null, e.priority === true, walletIds,
       ]
     );
     if (rowCount === 0) return false;
@@ -2190,12 +2333,14 @@ export async function createExpenseItem(email, month, e) {
 export async function createIncomeItem(email, month, i) {
   const u = normalizeEmail(email);
   if (!(await monthExists(u, month))) throw new NotFoundError("Mês não encontrado.");
+  const walletIds = resolveWalletIds(i, "income");
+  const flags = legacyFlags(walletIds, "income");
   const { rowCount } = await pool.query(
-    `INSERT INTO incomes (user_email, id, source, value, note, month, recurrent, receipt_date, voucher_income, clt_pj_income, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    `INSERT INTO incomes (user_email, id, source, value, note, month, recurrent, receipt_date, voucher_income, clt_pj_income, created_at, wallet_ids)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      ON CONFLICT (user_email, id) DO NOTHING`,
     [u, i.id, cut(i.source, T.title), Number(i.value) || 0, cut(i.note, T.note), month, !!i.recurrent,
-      optionalDate(i.receiptDate), !!i.voucherIncome, !!i.cltPjIncome, new Date().toISOString()]
+      optionalDate(i.receiptDate), flags.voucherIncome, flags.cltPjIncome, new Date().toISOString(), walletIds]
   );
   return rowCount > 0;
 }

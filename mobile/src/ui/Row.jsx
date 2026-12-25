@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Text, View } from "react-native";
 import { Flag, MoreHorizontal, Repeat } from "lucide-react-native";
 import { fmt, formatDayMonth } from "../core/format";
+import { walletNames } from "../core/wallets";
 import { Touchable } from "./Touchable";
 import { IconBubble, IconButton, StatusPill } from "./kit";
 import { SelectCheckbox } from "./SelectionBar";
@@ -96,4 +97,5 @@ export const dueLine = (it) =>
     .join(" · ");
 
 /* "Moradia · CLT/PJ" — de onde saiu o dinheiro do gasto. */
-export const originOf = (it) => [it.paidWithCltPj && "CLT/PJ", it.paidWithVoucher && "VA"].filter(Boolean).join(" + ");
+/* As carteiras de onde saiu o gasto ("CLT/PJ + Vale-alimentação"). */
+export const originOf = (it) => walletNames(it, "expense").join(" + ");

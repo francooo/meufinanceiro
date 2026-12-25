@@ -288,7 +288,7 @@ test("migração: itens antigos vão para a lista padrão e '5 kg' vira quantida
     [A]
   );
   await db.pool.query("DELETE FROM app_migrations WHERE id = 'shopping_qty_v1'");
-  await db.migrate();
+  await db.migrate({ force: true });
 
   const { rows: lists } = await db.pool.query("SELECT id FROM shopping_lists WHERE user_email = $1 ORDER BY id", [A]);
   assert.deepEqual(lists.map((l) => l.id), ["default-farmacia", "default-mercado"]);

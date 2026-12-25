@@ -104,7 +104,7 @@ test("formas: migração semeia o que cada conta já usava; conta nova começa v
   await db.replaceMonthData(A, DEC, [bill({ paymentMethod: "Cartão Sams" }), bill({ id: "x", paymentMethod: "Pix" }), bill({ id: "y", paymentMethod: "Cartão Inter" })], []);
   await db.pool.query("DELETE FROM payment_methods");
   await db.pool.query("DELETE FROM app_migrations WHERE id = 'payment_methods_v1'");
-  await db.migrate();
+  await db.migrate({ force: true });
   const names = (await db.getPaymentMethodRegistry(A)).map((r) => r.name);
   // usou um dos cartões da antiga lista fixa: recebe os quatro; Pix continua fixo no app
   assert.deepEqual(names.sort(), ["Cartão Inter", "Cartão Nubank Andrews", "Cartão Nubank Fran", "Cartão Renner", "Cartão Sams"].sort());

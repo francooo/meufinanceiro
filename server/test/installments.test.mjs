@@ -209,7 +209,7 @@ test("migração: encadeia parcelas antigas, completa o mês seguinte e não rep
     [A, DEC, JAN]
   );
   await db.pool.query("DELETE FROM app_migrations WHERE id = 'installment_groups_v1'");
-  await db.migrate();
+  await db.migrate({ force: true });
 
   const { rows } = await db.pool.query(
     "SELECT id, month, installment_number AS n, installment_group AS g FROM expenses WHERE user_email = $1 ORDER BY month, id",
@@ -223,7 +223,7 @@ test("migração: encadeia parcelas antigas, completa o mês seguinte e não rep
   assert.deepEqual(feb, [[by.v1.g, 3], [by.w1.g, 2]].sort());
 
   const count = rows.length;
-  await db.migrate();
+  await db.migrate({ force: true });
   const { rows: after } = await db.pool.query("SELECT 1 FROM expenses WHERE user_email = $1", [A]);
   assert.equal(after.length, count);
 });

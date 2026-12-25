@@ -2,11 +2,22 @@
    atualizar-saldo, novo-fechamento, nova-divida, novo-desejo, novo-item-*).
    Todos preservam os campos e regras da versão anterior. */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Briefcase, CircleDot, CreditCard, Info, Landmark, Package, Repeat, ShoppingCart, BarChart3, UtensilsCrossed, X } from "lucide-react";
+import { CircleDot, CreditCard, Info, Landmark, Package, Repeat, ShoppingCart, BarChart3, X } from "lucide-react";
 import { Button, IconBubble, Switch } from "../ui/core.jsx";
 import { CategoryChips, DateInput, Field, Modal, ModalFooter, MoneyInput, MoreOptions, OptionCards, PaymentSelect, Segmented, TextArea, TextInput } from "../ui/form.jsx";
 import { allPaymentMethods, categoryOptions, expensePaymentMethods, paymentMethodMeta } from "../lib/catalog.jsx";
 import { amountToInput, fmt, formatDateBR, monthLabel, parseAmount, todayISO } from "../lib/format.js";
+import { CLT_WALLET_ID, VA_WALLET_ID, walletFields, walletIconFor, walletIdsOf, walletOptions } from "../lib/wallets.jsx";
+
+/* Opções de "Origem do dinheiro": as carteiras ativas (e a arquivada que o
+   lançamento já usa, para poder desmarcar). */
+const walletChoices = (ids, isExpense) =>
+  walletOptions(ids).map((w) => ({
+    value: w.id,
+    label: isExpense ? `Pago com ${w.name}` : w.name,
+    description: w.archived ? "Arquivada" : w.id === CLT_WALLET_ID ? "Salário, renda ou recebimentos" : w.id === VA_WALLET_ID ? (isExpense ? "VR / VA" : "Crédito de VA") : undefined,
+    icon: walletIconFor(w.icon),
+  }));
 
 const REPEAT_OPTIONS = [
   { value: "none", label: "Não se repete", icon: CircleDot },
@@ -66,7 +77,7 @@ export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extr
   const [repeatMode, setRepeatMode] = useState(item?.installmentTotal ? "installments" : item?.recurrent ? "recurrent" : "none");
   const [installmentTotal, setInstallmentTotal] = useState(String(item?.installmentTotal || 2));
   const [purchaseTotal, setPurchaseTotal] = useState(item?.purchaseTotal ? amountToInput(item.purchaseTotal) : "");
-  const [origins, setOrigins] = useState(() => [item?.paidWithCltPj && "cltPj", item?.paidWithVoucher && "va"].filter(Boolean));
+  const [origins, setOrigins] = useState(() => walletIdsOf(item, "expense"));
   const [priority, setPriority] = useState(!!item?.priority);
   const [moveTarget, setMoveTarget] = useState("");
   const [moving, setMoving] = useState(false);
@@ -98,8 +109,7 @@ export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extr
         installmentTotal: repeatMode === "installments" ? parcelas : null,
         installmentNumber: repeatMode === "installments" ? item?.installmentNumber || 1 : null,
         purchaseTotal: showPurchase && totalFilled ? typedTotal : null,
-        paidWithVoucher: origins.includes("va"),
-        paidWithCltPj: origins.includes("cltPj"),
+        ...walletFields(origins, "expense"),
         paymentMethod: paymentMethod.trim() || null,
         priority,
       },
@@ -163,16 +173,8 @@ export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extr
           placeholder: Number.isNaN(suggested) ? "0,00" : amountToInput(suggested),
         }}
       />
-      <Field label="Origem do dinheiro" hint="Pode marcar as duas, uma ou nenhuma.">
-        <OptionCards
-          multiple
-          value={origins}
-          onChange={setOrigins}
-          options={[
-            { value: "cltPj", label: "Pago com valor CLT/PJ", description: "Salário, renda ou recebimentos", icon: Briefcase },
-            { value: "va", label: "Pago com vale-alimentação", description: "VR / VA", icon: CreditCard },
-          ]}
-        />
+      <Field label="Origem do dinheiro" hint="Pode marcar mais de uma, uma ou nenhuma. As carteiras ficam em Configurações.">
+        <OptionCards multiple value={origins} onChange={setOrigins} options={walletChoices(origins, true)} />
       </Field>
       {item && otherMonths.length > 0 && (
         <MoreOptions label="Mover para outro mês">
@@ -208,7 +210,7 @@ export function ExpenseModal({ item, onClose, onSave, extraCategories = [], extr
 export function IncomeModal({ item, onClose, onSave }) {
   const [value, setValue] = useState(item ? amountToInput(item.value) : "");
   const [desc, setDesc] = useState(item?.source || "");
-  const [origins, setOrigins] = useState(() => [item?.cltPjIncome && "cltPj", item?.voucherIncome && "va"].filter(Boolean));
+  const [origins, setOrigins] = useState(() => walletIdsOf(item, "income"));
   const [receiptDate, setReceiptDate] = useState(item?.receiptDate || "");
   const [recurrent, setRecurrent] = useState(!!item?.recurrent);
   const [note, setNote] = useState(item?.note || "");
@@ -224,8 +226,7 @@ export function IncomeModal({ item, onClose, onSave }) {
         note: note.trim(),
         receiptDate: receiptDate || null,
         recurrent,
-        voucherIncome: origins.includes("va"),
-        cltPjIncome: origins.includes("cltPj"),
+        ...walletFields(origins, "income"),
       },
       item?.id
     );
@@ -244,16 +245,8 @@ export function IncomeModal({ item, onClose, onSave }) {
       <Field label="Descrição">
         <TextInput value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Ex.: Salário" />
       </Field>
-      <Field label="Origem do dinheiro" hint="Selecione a origem desta entrada">
-        <OptionCards
-          multiple
-          value={origins}
-          onChange={setOrigins}
-          options={[
-            { value: "cltPj", label: "CLT/PJ", description: "Salário, renda ou recebimentos", icon: Briefcase },
-            { value: "va", label: "Vale-alimentação", description: "Crédito de VA", icon: UtensilsCrossed },
-          ]}
-        />
+      <Field label="Origem do dinheiro" hint="Selecione a carteira desta entrada">
+        <OptionCards multiple value={origins} onChange={setOrigins} options={walletChoices(origins, false)} />
       </Field>
       <MoreOptions defaultOpen={!!(item?.receiptDate || item?.note || item?.recurrent)}>
         <Field label="Data de recebimento" optional hint="Aparece em “Próximos 7 dias” na Visão geral.">

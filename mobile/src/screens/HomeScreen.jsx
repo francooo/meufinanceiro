@@ -6,6 +6,7 @@ import { CalendarCheck, CreditCard, Heart, Layers, Pill, ReceiptText, ShoppingCa
 import { addMonths, monthKey, monthLabel, setHideValues, todayISO } from "../core/format";
 import { totalOf } from "../core/group";
 import { PAYMENT_METHODS, allPaymentMethods, knownCategoryNames, setCategoryRegistry } from "../core/catalog";
+import { setWalletRegistry, walletPrefId, walletTotals } from "../core/wallets";
 import { buildCardsWithUsage, canAddCard, spentByPaymentMethod, unregisteredMethodSpend, upfrontByPaymentMethod } from "../core/cards";
 import { applyOrder, orderFromSequence, reorderWithin } from "../core/reorder";
 import { doneDateForMonth } from "../core/checklist";
@@ -72,6 +73,13 @@ export default function HomeScreen({ email, onSignOut }) {
     setCategoryRegistry(reg);
     setCategoryRegistryState(reg);
     setSavedCategories(names);
+  }, []);
+  /* Carteiras da Sobra: o catalogo (core/wallets.js) e o painel. */
+  const [walletRegistry, setWalletRegistryState] = useState(null);
+  const [walletError, setWalletError] = useState("");
+  const applyWallets = useCallback((list) => {
+    setWalletRegistry(list);
+    setWalletRegistryState(list);
   }, []);
   const [serasa, setSerasa] = useState([]);
   const [cards, setCards] = useState([]);
@@ -175,16 +183,19 @@ export default function HomeScreen({ email, onSignOut }) {
   /* Colecoes globais, tudo-ou-nada. Antes cada uma tinha `.catch(() => [])`:
      uma falha isolada virava [] e o autosave apagava a colecao no servidor. */
   const loadGlobals = useCallback(async () => {
-    const [methods, cats, ser, crd, w] = await Promise.all([
+    const [methods, cats, ser, crd, w, wal] = await Promise.all([
       store.loadPaymentMethods(),
       store.loadCategories(),
       store.loadSerasa(),
       store.loadCards(),
       store.loadWishlist(),
+      store.loadWallets(),
       shoppingLoad(),
     ]);
     setSavedMethods(methods);
     applyCategories(cats);
+    applyWallets(wal);
+    setWalletError("");
     setCategoryError("");
     setSerasa(ser);
     setCards(crd);
@@ -192,12 +203,12 @@ export default function HomeScreen({ email, onSignOut }) {
     globalsSyncedRef.current = true;
     setGlobalsSynced(true);
     setOffline(false);
-  }, [shoppingLoad, applyCategories]);
+  }, [shoppingLoad, applyCategories, applyWallets]);
 
   useEffect(() => {
     (async () => {
       /* 1) Cache: se o aparelho ja tem dados, a tela aparece na hora. */
-      const [cMonths, cMethods, cCats, cCatReg, cSer, cCards, cWish] = await Promise.all([
+      const [cMonths, cMethods, cCats, cCatReg, cSer, cCards, cWish, cWal] = await Promise.all([
         readCache("months"),
         readCache("paymentMethods"),
         readCache("categories"),
@@ -205,6 +216,7 @@ export default function HomeScreen({ email, onSignOut }) {
         readCache("serasa"),
         readCache("cards"),
         readCache("wishlist"),
+        readCache("wallets"),
       ]);
       const cachedInitial = Array.isArray(cMonths) && cMonths.length > 0 ? cMonths[cMonths.length - 1] : null;
       if (cachedInitial) {
@@ -218,6 +230,7 @@ export default function HomeScreen({ email, onSignOut }) {
           if (Array.isArray(cSer)) setSerasa(cSer);
           if (Array.isArray(cCards)) setCards(cCards);
           if (Array.isArray(cWish)) setWishlist(cWish);
+          if (Array.isArray(cWal)) applyWallets(cWal);
           await shopping.hydrateFromCache();
         }
         setLoading(false);
@@ -732,9 +745,31 @@ export default function HomeScreen({ email, onSignOut }) {
     }
   }, [applyCategories]);
 
+  /* Carteiras: o lancamento guarda o id, entao renomear nao mexe em gasto
+     nenhum — basta recarregar o cadastro. */
+  const reloadWallets = useCallback(async () => {
+    setWalletError("");
+    try {
+      applyWallets(await store.loadWallets());
+    } catch (err) {
+      if (err?.message !== "unauthorized") setWalletError(err?.message || "Não foi possível carregar as carteiras.");
+    }
+  }, [applyWallets]);
+  const createWallet = async (body) => {
+    await store.createWallet(body);
+    applyWallets(await store.loadWallets());
+  };
+  const updateWallet = async (id, changes) => {
+    await store.updateWallet(id, changes);
+    applyWallets(await store.loadWallets());
+  };
+
   useEffect(() => {
-    if (tab === "config") reloadCategories();
-  }, [tab, reloadCategories]);
+    if (tab === "config") {
+      reloadCategories();
+      reloadWallets();
+    }
+  }, [tab, reloadCategories, reloadWallets]);
 
   const createCategory = async (body) => {
     await store.createCategory(body);
@@ -893,10 +928,9 @@ export default function HomeScreen({ email, onSignOut }) {
   });
 
 
-  const vaRecebido = useMemo(() => totalOf(incomes.filter((i) => i.voucherIncome)), [incomes]);
-  const vaUsado = useMemo(() => totalOf(expenses.filter((e) => e.paidWithVoucher)), [expenses]);
-  const cltRecebido = useMemo(() => totalOf(incomes.filter((i) => i.cltPjIncome)), [incomes]);
-  const cltGasto = useMemo(() => totalOf(expenses.filter((e) => e.paidWithCltPj)), [expenses]);
+  /* Recebido e gasto de cada carteira ativa (core/wallets.js). */
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const wallets = useMemo(() => walletTotals(incomes, expenses), [incomes, expenses, walletRegistry]);
 
 
 
@@ -932,10 +966,6 @@ export default function HomeScreen({ email, onSignOut }) {
      a flag durante este render (ver setHideValues em core/format.js). */
   const { prefs, setPref, colors, dark } = useTheme();
   setHideValues(prefs.hideValues);
-  const wallets = {
-    cltPj: { recebido: cltRecebido, gasto: cltGasto },
-    va: { recebido: vaRecebido, gasto: vaUsado },
-  };
 
   /* Aviso "Gasto marcado como pago · Desfazer" + destaque da linha por ~5s. */
   const [toast, setToast] = useState(null); // {message, undo}
@@ -1078,7 +1108,7 @@ export default function HomeScreen({ email, onSignOut }) {
     <OverviewTab
       expenses={expenses}
       incomes={incomes}
-      wallet={prefs.wallet}
+      wallet={walletPrefId(prefs.wallet)}
       onWalletChange={(w) => setPref("wallet", w)}
       wallets={wallets}
       onEditItem={guard((kind, item) => setModal({ mode: kind, item }))}
@@ -1175,6 +1205,11 @@ export default function HomeScreen({ email, onSignOut }) {
       onRetryCategories={reloadCategories}
       onCreateCategory={createCategory}
       onUpdateCategory={updateCategory}
+      wallets={walletRegistry}
+      walletError={walletError}
+      onRetryWallets={reloadWallets}
+      onCreateWallet={createWallet}
+      onUpdateWallet={updateWallet}
       houses={houses}
     />
   ) : tab === "mercado" || tab === "farmacia" ? (

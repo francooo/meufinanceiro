@@ -33,6 +33,8 @@ import { defaultListId, itemTotal } from "./src/web/lib/shopping.js";
 import Parcelados from "./src/web/screens/Parcelados.jsx";
 import PaymentMethodsPanel from "./src/web/screens/PaymentMethodsPanel.jsx";
 import CategoriesPanel from "./src/web/screens/CategoriesPanel.jsx";
+import WalletsPanel from "./src/web/screens/WalletsPanel.jsx";
+import { setWalletRegistry, walletNames, walletPrefId, walletTotals } from "./src/web/lib/wallets.jsx";
 import { installmentChanges } from "./src/web/lib/installments.js";
 import { doneDateForMonth, wishesForMonth } from "./src/web/lib/wishes.js";
 import {
@@ -203,6 +205,35 @@ const store = {
       return [];
     }
   },
+  // carteiras da Sobra (cadastro da conta). Falhou: null, e a tela mantém o
+  // que tinha (as padrão, até a primeira carga dar certo).
+  async loadWallets() {
+    try {
+      const res = await apiFetch("/api/wallets");
+      if (!res.ok) return null;
+      const data = await res.json();
+      return Array.isArray(data.wallets) ? data.wallets : null;
+    } catch (err) {
+      console.warn("carteiras:", err);
+      return null;
+    }
+  },
+  async createWallet(body) {
+    const res = await apiFetch("/api/wallets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Não foi possível criar a carteira.");
+    }
+    return res.json();
+  },
+  async updateWallet(id, changes) {
+    const res = await apiFetch(`/api/wallets/${encodeURIComponent(id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Não foi possível atualizar a carteira.");
+    }
+    return res.json();
+  },
   // cadastro de categorias da conta (gastos e dívidas) e os nomes ativos.
   // Falhou: null, e quem chama mantém o que já tinha na tela.
   async loadCategories() {
@@ -370,6 +401,13 @@ export default function App() {
     setCategoryRegistryState(c.registry);
     setSavedCategories(c.names);
   };
+  /* Carteiras da Sobra: o catálogo (lib/wallets.jsx) e o painel. */
+  const [walletRegistry, setWalletRegistryState] = useState(null);
+  const applyWallets = (list) => {
+    if (!list) return;
+    setWalletRegistry(list);
+    setWalletRegistryState(list);
+  };
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [tab, setTab] = useState("overview");
@@ -404,9 +442,9 @@ export default function App() {
   // Carteira mostrada no card "Sobra do mês" (e no subtítulo da home).
   const [wallet, setWallet] = useState(() => {
     try {
-      return localStorage.getItem("mf:wallet") === "va" ? "va" : "cltPj";
+      return walletPrefId(localStorage.getItem("mf:wallet"));
     } catch {
-      return "cltPj";
+      return walletPrefId(null);
     }
   });
   // Lido pelo fmt durante este render (ver setHideValues em src/web/lib/format.js).
@@ -563,6 +601,7 @@ export default function App() {
         setSavedPaymentMethods(await store.loadPaymentMethods());
         setPaymentRegistry(await store.loadPaymentRegistry());
         applyCategories(await store.loadCategories());
+        applyWallets(await store.loadWallets());
         setLoaded(true);
       } else {
         setLoadError(true);
@@ -722,25 +761,8 @@ export default function App() {
     return `${selectionStats.count} itens · ${breakdown}`;
   }, [selectionStats]);
 
-  const vaRecebido = useMemo(
-    () => incomes.filter((i) => i.voucherIncome).reduce((s, i) => s + (Number(i.value) || 0), 0),
-    [incomes]
-  );
-  const vaUsado = useMemo(
-    () => expenses.filter((e) => e.paidWithVoucher).reduce((s, e) => s + (Number(e.value) || 0), 0),
-    [expenses]
-  );
-  const vaRestante = vaRecebido - vaUsado;
-
-  const cltPjRecebido = useMemo(
-    () => incomes.filter((i) => i.cltPjIncome).reduce((s, i) => s + (Number(i.value) || 0), 0),
-    [incomes]
-  );
-  const cltPjGasto = useMemo(
-    () => expenses.filter((e) => e.paidWithCltPj).reduce((s, e) => s + (Number(e.value) || 0), 0),
-    [expenses]
-  );
-  const cltPjSobra = cltPjRecebido - cltPjGasto;
+  /* Recebido e gasto de cada carteira ativa (lib/wallets.jsx). */
+  const wallets = useMemo(() => walletTotals(incomes, expenses), [incomes, expenses, walletRegistry]);
 
   const byCat = useMemo(() => {
     const m = new Map();
@@ -914,8 +936,21 @@ export default function App() {
      recarrega o mês e as dívidas para o salvamento automático não devolver o
      nome antigo. Mesmo roteiro das formas de pagamento. */
   const reloadCategories = async () => applyCategories(await store.loadCategories());
+  /* Carteiras: o lançamento guarda o id; renomear não mexe em gasto nenhum. */
+  const reloadWallets = async () => applyWallets(await store.loadWallets());
+  const createWallet = async (body) => {
+    await store.createWallet(body);
+    await reloadWallets();
+  };
+  const updateWallet = async (id, changes) => {
+    await store.updateWallet(id, changes);
+    await reloadWallets();
+  };
   useEffect(() => {
-    if (authed && tab === "config") reloadCategories();
+    if (authed && tab === "config") {
+      reloadCategories();
+      reloadWallets();
+    }
   }, [authed, tab]);
   const createCategory = async (body) => {
     await store.createCategory(body);
@@ -1263,11 +1298,8 @@ export default function App() {
   if (!loaded) return <LoadingScreen />;
 
   const section = sectionOfTab(tab);
-  const wallets = {
-    cltPj: { recebido: cltPjRecebido, gasto: cltPjGasto },
-    va: { recebido: vaRecebido, gasto: vaUsado },
-  };
-  const homeSobra = wallets[wallet].recebido - wallets[wallet].gasto;
+  const homeWallet = pickWallet(wallets, wallet);
+  const homeSobra = homeWallet.recebido - homeWallet.gasto;
   const closeModal = () => setModal(null);
   const selectionProps = (kind) => ({
     selecting,
@@ -1472,6 +1504,7 @@ export default function App() {
                   onDeleteAccount={deleteAccount}
                   paymentPanel={<PaymentMethodsPanel registry={paymentRegistry} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} />}
                   categoriesPanel={<CategoriesPanel registry={categoryRegistry} onCreate={createCategory} onUpdate={updateCategory} />}
+                  walletsPanel={<WalletsPanel wallets={walletRegistry} onCreate={createWallet} onUpdate={updateWallet} />}
                   householdPanel={<HouseholdPanel houses={houses} />}
                 />
               </>
@@ -2150,7 +2183,7 @@ function DeleteAccountDialog({ email, onClose, onConfirm }) {
   );
 }
 
-function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel, categoriesPanel, householdPanel }) {
+function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPanel, categoriesPanel, walletsPanel, householdPanel }) {
   const [deleting, setDeleting] = useState(false);
   return (
     <div className="grid gap-4 max-w-3xl">
@@ -2168,6 +2201,7 @@ function SettingsSection({ email, onPair, onLogout, onDeleteAccount, paymentPane
       </Panel>
       {paymentPanel}
       {categoriesPanel}
+      {walletsPanel}
       {householdPanel}
       <Panel>
         <h2 className="font-display font-semibold text-[22px] mb-1 text-heading">Celular</h2>
@@ -2229,8 +2263,15 @@ const INCOME_GREEN = "rgb(var(--positive))";
 const EXPENSE_RED = "rgb(var(--coral))";
 const DONUT_COLORS = ["#1F5C45", "#8A8F4E", "#D4A84B", "#C9785A"];
 
+/* A carteira em destaque: a escolhida, ou a primeira ativa se a escolhida foi
+   arquivada (ou o cadastro ainda não chegou). */
+function pickWallet(wallets, id) {
+  return wallets.find((w) => w.id === id) || wallets[0] || { id: "", name: "", recebido: 0, gasto: 0 };
+}
+
 function SobraCard({ wallet, onWalletChange, wallets }) {
-  const { recebido, gasto } = wallets[wallet];
+  const current = pickWallet(wallets, wallet);
+  const { recebido, gasto } = current;
   const sobra = recebido - gasto;
   const pct = recebido > 0 ? Math.round((gasto / recebido) * 100) : gasto > 0 ? 100 : 0;
   const bar = Math.min(100, pct);
@@ -2247,12 +2288,12 @@ function SobraCard({ wallet, onWalletChange, wallets }) {
   const toggle = (id, label) => (
     <button
       onClick={() => onWalletChange(id)}
-      aria-pressed={wallet === id}
+      aria-pressed={current.id === id}
       className={
         "px-3.5 sm:px-4 py-2 rounded-lg text-[13px] sm:text-[14px] transition-colors focus:outline-none focus:ring-2 focus:ring-amber-200/60 " +
-        (wallet === id ? "font-medium" : "text-emerald-50/85 hover:text-white")
+        (current.id === id ? "font-medium" : "text-emerald-50/85 hover:text-white")
       }
-      style={wallet === id ? { color: "#f3dfae", boxShadow: "inset 0 0 0 1.5px #d4a84b" } : undefined}
+      style={current.id === id ? { color: "#f3dfae", boxShadow: "inset 0 0 0 1.5px #d4a84b" } : undefined}
     >
       {label}
     </button>
@@ -2307,10 +2348,14 @@ function SobraCard({ wallet, onWalletChange, wallets }) {
       <div className="relative">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display font-semibold text-[21px] sm:text-[22px]">Sobra do mês</h2>
-          <div className="flex items-center gap-1 rounded-xl border border-white/15 p-1">
-            {toggle("cltPj", "CLT/PJ")}
-            {toggle("va", "Vale alimentação")}
-          </div>
+          {/* Uma por carteira ativa (Configurações › Carteiras). */}
+          {wallets.length > 1 ? (
+            <div role="group" aria-label="Carteira" className="flex flex-wrap items-center gap-1 rounded-xl border border-white/15 p-1">
+              {wallets.map((w) => <span key={w.id}>{toggle(w.id, w.name)}</span>)}
+            </div>
+          ) : (
+            <span className="text-[14px] text-emerald-50/80">{current.name}</span>
+          )}
         </div>
 
         <p
@@ -2363,7 +2408,7 @@ function UpcomingCard({ expenses, incomes, onGo }) {
         id: i.id,
         date: i.receiptDate,
         title: i.source,
-        subtitle: ["Recebimento", i.cltPjIncome ? "CLT/PJ" : i.voucherIncome ? "Vale alimentação" : null].filter(Boolean).join(" · "),
+        subtitle: ["Recebimento", ...walletNames(i, "income")].join(" · "),
         value: i.value,
       }));
     // prioridade pendente entra mesmo sem vencimento ou vencendo depois da semana
@@ -2528,7 +2573,7 @@ function RecentCard({ expenses, incomes, onEditItem, onDeleteItem, onGo }) {
         ...incomes.map((i) => ({
           kind: "income",
           label: i.source,
-          meta: i.cltPjIncome ? "CLT/PJ" : i.voucherIncome ? "Vale alimentação" : "Ganho",
+          meta: walletNames(i, "income").join(" · ") || "Ganho",
           item: i,
         })),
       ]

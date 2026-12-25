@@ -4,13 +4,14 @@
    dos campos e quais extras aparecem. */
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
-import { BarChart3, Briefcase, CircleDot, CreditCard, Landmark, Plus, Repeat, UtensilsCrossed } from "lucide-react-native";
+import { BarChart3, CircleDot, CreditCard, Landmark, Plus, Repeat } from "lucide-react-native";
 import { Sheet } from "../ui/Sheet";
 import { Touchable } from "../ui/Touchable";
 import { parseAmount } from "../core/amount";
 import { brToIso, isDateInputValid, isoToBr } from "../core/dateinput";
 import { categoryOptions, allPaymentMethods, expensePaymentMethods } from "../core/catalog";
 import { amountToInput, monthLabel } from "../core/format";
+import { CLT_WALLET_ID, VA_WALLET_ID, walletFields, walletIdsOf, walletOptions } from "../core/wallets";
 import { AmountField, CategoryChips, DateField, Field, MoreOptions, NumberField, OptionCards, SegmentedField, SelectOrCreate, TextField } from "../ui/fields";
 import { iconFor } from "../ui/icons";
 import { isRepeatValid, parseInstallments, repeatFields, repeatModeOf } from "../core/repeat";
@@ -83,9 +84,8 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
   const [paymentMethod, setPaymentMethod] = useState(item?.paymentMethod || "");
   /* Reabre em modo texto uma forma que nao esta na lista, como a web. */
   const [methodCustom, setMethodCustom] = useState(() => !!item?.paymentMethod && !allPaymentMethods(extraPaymentMethods).includes(item.paymentMethod));
-  const [origins, setOrigins] = useState(() =>
-    [isIncome ? item?.cltPjIncome && "cltPj" : item?.paidWithCltPj && "cltPj", isIncome ? item?.voucherIncome && "va" : item?.paidWithVoucher && "va"].filter(Boolean)
-  );
+  /* Carteiras do lancamento (ids do cadastro, core/wallets.js). */
+  const [origins, setOrigins] = useState(() => (isDebt ? [] : walletIdsOf(item, isIncome ? "income" : "expense")));
   const [recurrent, setRecurrent] = useState(!!item?.recurrent);
   const [repeatMode, setRepeatMode] = useState(() => repeatModeOf(item));
   const [installments, setInstallments] = useState(item?.installmentTotal ? String(item.installmentTotal) : "");
@@ -152,18 +152,16 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
     /* parseAmount, nunca parseFloat: o teclado pt-BR entrega "1.234,56" e
        parseFloat leria 1.234 — sem erro e sem NaN para canSave detectar. */
     const base = { value: amount, note: note.trim() };
-    const cltPj = origins.includes("cltPj");
-    const voucher = origins.includes("va");
 
     const data = isIncome
-      ? { ...base, recurrent, source: desc.trim(), receiptDate: iso, voucherIncome: voucher, cltPjIncome: cltPj }
+      ? { ...base, recurrent, source: desc.trim(), receiptDate: iso, ...walletFields(origins, "income") }
       : {
           ...base,
           description: desc.trim(),
           category: resolvedCategory,
           dueDate: iso,
           ...repeatFields(repeatMode, parcelas, item, totalFilled ? typedTotal : null),
-          ...(isExpense ? { paidWithVoucher: voucher, paidWithCltPj: cltPj, paymentMethod: resolvedMethod, priority } : {}),
+          ...(isExpense ? { ...walletFields(origins, "expense"), paymentMethod: resolvedMethod, priority } : {}),
         };
 
     onSave(data, item?.id);
@@ -281,16 +279,19 @@ export default function EntryModal({ visible, mode = "expense", item, extraCateg
       ) : null}
 
       {!isDebt ? (
-        <Field label="Origem do dinheiro" hint={isExpense ? "Pode marcar as duas, uma ou nenhuma." : "Selecione a origem desta entrada"}>
+        <Field label="Origem do dinheiro" hint={isExpense ? "Pode marcar mais de uma, uma ou nenhuma. As carteiras ficam em Configurações." : "Selecione a carteira desta entrada"}>
           <OptionCards
             multiple
             columns={1}
             value={origins}
             onChange={setOrigins}
-            options={[
-              { value: "cltPj", label: isExpense ? "Pago com valor CLT/PJ" : "CLT/PJ", description: "Salário, renda ou recebimentos", icon: Briefcase },
-              { value: "va", label: isExpense ? "Pago com vale-alimentação" : "Vale-alimentação", description: isExpense ? "VR / VA" : "Crédito de VA", icon: UtensilsCrossed },
-            ]}
+            options={walletOptions(origins).map((w) => ({
+              value: w.id,
+              label: isExpense ? `Pago com ${w.name}` : w.name,
+              description:
+                w.archived ? "Arquivada" : w.id === CLT_WALLET_ID ? "Salário, renda ou recebimentos" : w.id === VA_WALLET_ID ? (isExpense ? "VR / VA" : "Crédito de VA") : undefined,
+              icon: iconFor(w.icon),
+            }))}
           />
         </Field>
       ) : null}

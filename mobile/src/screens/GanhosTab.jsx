@@ -1,7 +1,7 @@
 /* Lancamentos › Ganhos (ganhos.jpg). */
 import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
-import { Briefcase, Filter, HandCoins, Pencil, Plus, Trash2, UtensilsCrossed, Wallet } from "lucide-react-native";
+import { Filter, HandCoins, Pencil, Plus, Trash2, Wallet } from "lucide-react-native";
 import { fmt, formatDayMonth } from "../core/format";
 import { totalOf } from "../core/group";
 import { ActionSheet, BigAmount, Button, EmptyState, FilterChip, IconBubble, OptionSheet, PageHeader, Panel, SearchField, SectionTitle } from "../ui/kit";
@@ -9,6 +9,8 @@ import { Row } from "../ui/Row";
 import { SelectionHint } from "../ui/SelectionBar";
 import { DraggableList } from "../ui/DraggableList";
 import { NUM, useTheme } from "../ui/theme";
+import { iconFor } from "../ui/icons";
+import { activeWallets, walletIdsOf, walletMeta, walletNames, walletTotals } from "../core/wallets";
 
 /* Ganho pode ser reordenado por arraste: ordenar localmente por `order` (nulos
    por ultimo) e depois por nome, para o arraste refletir na hora — o servidor
@@ -20,14 +22,21 @@ const byOrderThenSource = (a, b) => {
   return (a.source || "").localeCompare(b.source || "");
 };
 
-const originOf = (i) => (i.cltPjIncome ? "cltPj" : i.voucherIncome ? "va" : "other");
-const ORIGIN_ICON = { cltPj: Briefcase, va: UtensilsCrossed, other: HandCoins };
-const ORIGINS = [
+/* Filtro de origem: todas, cada carteira ativa, ou "Outros" (sem carteira). */
+const originOptions = () => [
   { value: "all", label: "Origem: Todas" },
-  { value: "cltPj", label: "Origem: CLT/PJ" },
-  { value: "va", label: "Origem: Vale-alimentação" },
+  ...activeWallets().map((w) => ({ value: w.id, label: `Origem: ${w.name}` })),
   { value: "other", label: "Origem: Outros" },
 ];
+const matchesOrigin = (i, origin) => {
+  if (origin === "all") return true;
+  const ids = walletIdsOf(i, "income");
+  return origin === "other" ? ids.length === 0 : ids.includes(origin);
+};
+const iconOfIncome = (i) => {
+  const first = walletIdsOf(i, "income")[0];
+  return first ? iconFor(walletMeta(first).icon) : HandCoins;
+};
 
 function MiniStat({ icon, label, value }) {
   return (
@@ -56,27 +65,27 @@ export default function GanhosTab({ incomes, selecting, isSelected, onToggleSele
   const filtered = useMemo(
     () =>
       sorted.filter(
-        (i) => (!query || (i.source || "").toLowerCase().includes(query) || (i.note || "").toLowerCase().includes(query)) && (origin === "all" || originOf(i) === origin)
+        (i) => (!query || (i.source || "").toLowerCase().includes(query) || (i.note || "").toLowerCase().includes(query)) && matchesOrigin(i, origin)
       ),
     [sorted, query, origin]
   );
   const total = useMemo(() => totalOf(incomes), [incomes]);
-  const cltPj = useMemo(() => totalOf(incomes.filter((i) => i.cltPjIncome)), [incomes]);
-  const va = useMemo(() => totalOf(incomes.filter((i) => i.voucherIncome)), [incomes]);
+  const ORIGINS = originOptions();
+  const perWallet = walletTotals(incomes, []);
   /* Arraste desligado durante busca, filtro e selecao (mesma regra das outras abas). */
   const canDrag = !!onReorder && !filtering && !selecting && incomes.length > 1;
 
   const rowFor = (i, idx) => {
-    const o = originOf(i);
+    const names = walletNames(i, "income");
     return (
       <View key={i.id} className={idx > 0 ? "border-t border-line" : ""}>
         <Row
           item={i}
           title={i.source}
-          icon={ORIGIN_ICON[o]}
+          icon={iconOfIncome(i)}
           tone="green"
           lines={[
-            [i.cltPjIncome && "CLT/PJ", i.voucherIncome && "VA", o === "other" && "Outros", i.receiptDate && formatDayMonth(i.receiptDate)].filter(Boolean).join(" · "),
+            [...(names.length ? names : ["Outros"]), i.receiptDate && formatDayMonth(i.receiptDate)].filter(Boolean).join(" · "),
             i.note,
           ]}
           accent={colors.positive}
@@ -99,9 +108,12 @@ export default function GanhosTab({ incomes, selecting, isSelected, onToggleSele
         <Panel>
           <Text className="font-display-regular text-[15px] text-ink">{filtering ? "Total encontrado" : "Total de ganhos"}</Text>
           <BigAmount tone="green">{fmt(filtering ? totalOf(filtered) : total)}</BigAmount>
-          <View className="flex-row gap-3 mt-3 pt-3 border-t border-line">
-            <MiniStat icon={Briefcase} label="CLT/PJ" value={cltPj} />
-            <MiniStat icon={UtensilsCrossed} label="Vale-alimentação" value={va} />
+          <View className="flex-row flex-wrap gap-3 mt-3 pt-3 border-t border-line">
+            {perWallet.map((w) => (
+              <View key={w.id} style={{ flexBasis: "45%", flexGrow: 1 }}>
+                <MiniStat icon={iconFor(w.icon)} label={w.name} value={w.recebido} />
+              </View>
+            ))}
           </View>
         </Panel>
       )}
@@ -111,7 +123,7 @@ export default function GanhosTab({ incomes, selecting, isSelected, onToggleSele
           <View className="flex-1 min-w-0">
             <SearchField value={search} onChangeText={setSearch} placeholder="Buscar ganho..." />
           </View>
-          <FilterChip icon={Filter} label={origin === "all" ? "Origem" : ORIGINS.find((x) => x.value === origin).label.replace("Origem: ", "")} active={origin !== "all"} onPress={() => setPicker(true)} />
+          <FilterChip icon={Filter} label={origin === "all" ? "Origem" : (ORIGINS.find((x) => x.value === origin)?.label || "Origem: Arquivada").replace("Origem: ", "")} active={origin !== "all"} onPress={() => setPicker(true)} />
         </View>
       ) : null}
 
