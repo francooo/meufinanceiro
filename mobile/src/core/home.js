@@ -2,6 +2,7 @@
    UpcomingCard, SpendingCard; src/web/screens/Dividas.jsx). Funcoes puras: o
    `today` entra por parametro para os testes nao dependerem do relogio. */
 import { addDaysISO, todayISO } from "./format.js";
+import { walletNames } from "./wallets.js";
 
 const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 
@@ -18,7 +19,7 @@ export function buildUpcoming(expenses, incomes, today = todayISO(), limit = 5) 
       id: i.id,
       date: i.receiptDate,
       title: i.source,
-      subtitle: ["Recebimento", i.cltPjIncome ? "CLT/PJ" : i.voucherIncome ? "Vale alimentação" : null].filter(Boolean).join(" · "),
+      subtitle: ["Recebimento", ...walletNames(i, "income")].join(" · "),
       value: i.value,
       item: i,
     }));

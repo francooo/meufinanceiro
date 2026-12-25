@@ -44,6 +44,13 @@ export const store = {
     };
   },
   createCategory: (body) => request("/api/categories", { method: "POST", body }),
+  /* Carteiras da Sobra (cadastro por conta, core/wallets.js). */
+  loadWallets: async () => {
+    const d = await request("/api/wallets");
+    return keep("wallets")(Array.isArray(d.wallets) ? d.wallets : []);
+  },
+  createWallet: (body) => request("/api/wallets", { method: "POST", body }),
+  updateWallet: (id, changes) => request(`/api/wallets/${encodeURIComponent(id)}`, { method: "PUT", body: changes }),
   updateCategory: (id, changes) =>
     request(`/api/categories/${encodeURIComponent(id)}`, { method: "PUT", body: changes }),
   /* Endpoint dedicado e atomico: mover nao cabe no PUT de colecao inteira,

@@ -11,7 +11,9 @@ import {
   syncMonth, getInstallments, updateInstallmentsFrom, deleteInstallmentsFrom,
   getPaymentMethodRegistry, createPaymentMethod, updatePaymentMethod, ConflictError, PAYMENT_KINDS, getReminderSources,
   getCategoryRegistry, createCategory, updateCategory,
+  getWallets, createWallet, updateWallet,
 } from "./db.js";
+import { validWalletName, validWalletColor, validWalletIcon } from "./wallets-core.js";
 import { CATEGORY_SCOPES, validCategoryName, validColor, validIcon, activeNames } from "./categories-core.js";
 import {
   verifyGoogleCredential, signSession, setSessionCookie, clearSessionCookie, getSessionEmail, requireAuth,
@@ -369,6 +371,49 @@ app.put("/api/categories/:id", requireAuth, async (req, res) => {
     if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
     console.error("PUT /api/categories failed:", err);
     res.status(500).json({ error: "Falha ao atualizar a categoria." });
+  }
+});
+
+/* ---------- carteiras (wallets-core.js) ---------- */
+app.get("/api/wallets", requireAuth, async (req, res) => {
+  try {
+    res.json({ wallets: await getWallets(req.userEmail) });
+  } catch (err) {
+    console.error("GET /api/wallets failed:", err);
+    res.status(500).json({ error: "Falha ao carregar as carteiras." });
+  }
+});
+
+app.post("/api/wallets", requireAuth, async (req, res) => {
+  const { id, name, color, icon } = req.body || {};
+  if (!validWalletName(name)) return res.status(400).json({ error: "Dê um nome à carteira (até 40 caracteres)." });
+  if (id != null && (typeof id !== "string" || !id || id.length > MAX_ID_LENGTH)) return res.status(400).json({ error: "Id inválido." });
+  if (color != null && !validWalletColor(color)) return res.status(400).json({ error: "Cor inválida." });
+  if (icon != null && !validWalletIcon(icon)) return res.status(400).json({ error: "Ícone inválido." });
+  try {
+    const newId = await createWallet(req.userEmail, { id, name, color, icon });
+    res.status(201).json({ ok: true, id: newId });
+  } catch (err) {
+    if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
+    console.error("POST /api/wallets failed:", err);
+    res.status(500).json({ error: "Falha ao criar a carteira." });
+  }
+});
+
+app.put("/api/wallets/:id", requireAuth, async (req, res) => {
+  const { name, color, icon, archived } = req.body || {};
+  if (name !== undefined && !validWalletName(name)) return res.status(400).json({ error: "Nome inválido (até 40 caracteres)." });
+  if (color !== undefined && !validWalletColor(color)) return res.status(400).json({ error: "Cor inválida." });
+  if (icon !== undefined && !validWalletIcon(icon)) return res.status(400).json({ error: "Ícone inválido." });
+  if (archived !== undefined && typeof archived !== "boolean") return res.status(400).json({ error: "Pedido inválido." });
+  try {
+    await updateWallet(req.userEmail, req.params.id, { name, color, icon, archived });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
+    if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
+    console.error("PUT /api/wallets failed:", err);
+    res.status(500).json({ error: "Falha ao atualizar a carteira." });
   }
 });
 

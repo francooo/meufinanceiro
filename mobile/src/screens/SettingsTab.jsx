@@ -9,6 +9,7 @@ import { store } from "../api/store";
 import { VersionFooter } from "../ui/VersionFooter";
 import PaymentMethodsPanel from "./PaymentMethodsPanel";
 import CategoriesPanel from "./CategoriesPanel";
+import WalletsPanel from "./WalletsPanel";
 import HouseholdPanel from "./HouseholdPanel";
 import RemindersPanel from "./RemindersPanel";
 import { initialsOf } from "../ui/shell";
@@ -74,6 +75,11 @@ export default function SettingsTab({
   onRetryCategories,
   onCreateCategory,
   onUpdateCategory,
+  wallets,
+  walletError,
+  onRetryWallets,
+  onCreateWallet,
+  onUpdateWallet,
   houses,
 }) {
   const { prefs, setPref } = useTheme();
@@ -114,6 +120,7 @@ export default function SettingsTab({
         onCreate={onCreateCategory}
         onUpdate={onUpdateCategory}
       />
+      <WalletsPanel wallets={wallets} error={walletError} onRetry={onRetryWallets} onCreate={onCreateWallet} onUpdate={onUpdateWallet} />
       <RemindersPanel />
       <HouseholdPanel
         households={houses.households}

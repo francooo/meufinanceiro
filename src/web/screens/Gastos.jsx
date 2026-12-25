@@ -6,6 +6,7 @@ import { DateInput } from "../ui/form.jsx";
 import { allPaymentMethods, isCardsCategory, groupByPaymentMethod, PAYMENT_METHOD_FALLBACK, paymentMethodMeta, sortByValueSort } from "../lib/catalog.jsx";
 import { fmt, formatDayMonth } from "../lib/format.js";
 import { BigAmount, SearchField, SelectionBanner, SummaryLabel, SummaryMeta } from "./shared.jsx";
+import { walletNames } from "../lib/wallets.jsx";
 
 const subtotalOf = (items) => items.reduce((s, i) => s + (Number(i.value) || 0), 0);
 const BAR_COLORS = ["#9fd4b8", "#d9ece2", "#1b805b", "#c8a96a", "#d9ece2", "#1b805b"];
@@ -15,8 +16,7 @@ function expenseMeta(e) {
   const parts = [];
   if (e.paidAt) parts.push(`Pago em ${formatDayMonth(e.paidAt)}`);
   else if (e.dueDate) parts.push(`Vence ${formatDayMonth(e.dueDate)}`);
-  if (e.paidWithCltPj) parts.push("CLT/PJ");
-  if (e.paidWithVoucher) parts.push("VA");
+  parts.push(...walletNames(e, "expense"));
   if (e.installmentTotal) parts.push(`${e.installmentNumber}/${e.installmentTotal}`);
   return parts.join(" · ");
 }

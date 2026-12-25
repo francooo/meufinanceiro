@@ -1,12 +1,21 @@
 /* Lançamentos — Ganhos (references/ganhos.jpg). */
 import { useMemo, useState } from "react";
-import { Briefcase, Filter, HandCoins, Pencil, Plus, Repeat, Trash2, UtensilsCrossed, Wallet } from "lucide-react";
+import { Filter, HandCoins, Pencil, Plus, Repeat, Trash2, Wallet } from "lucide-react";
 import { ActionMenu, Button, Checkbox, Chip, EmptyState, IconAction, IconBubble, PageHeader, Panel, PanelTitle, SelectMenu } from "../ui/core.jsx";
 import { fmt, formatDayMonth, monthLabel, sumValues } from "../lib/format.js";
 import { BigAmount, SearchField, SelectionBanner, SummaryLabel, SummaryMeta } from "./shared.jsx";
+import { activeWallets, walletIconFor, walletIdsOf, walletMeta, walletNames, walletTotals } from "../lib/wallets.jsx";
 
-const originOf = (i) => (i.cltPjIncome ? "cltPj" : i.voucherIncome ? "va" : "other");
-const ORIGIN_ICON = { cltPj: Briefcase, va: UtensilsCrossed, other: HandCoins };
+/* Filtro de origem: todas, cada carteira ativa ou "Outros" (sem carteira). */
+const matchesOrigin = (i, origin) => {
+  if (origin === "all") return true;
+  const ids = walletIdsOf(i, "income");
+  return origin === "other" ? ids.length === 0 : ids.includes(origin);
+};
+const iconOfIncome = (i) => {
+  const first = walletIdsOf(i, "income")[0];
+  return first ? walletIconFor(walletMeta(first).icon) : HandCoins;
+};
 
 function SummaryStat({ icon, label, value }) {
   return (
@@ -31,13 +40,12 @@ export default function Ganhos({ incomes, total, month, onAdd, onEdit, onDelete,
       incomes.filter(
         (i) =>
           (!query || i.source.toLowerCase().includes(query) || (i.note || "").toLowerCase().includes(query)) &&
-          (origin === "all" || originOf(i) === origin)
+          matchesOrigin(i, origin)
       ),
     [incomes, query, origin]
   );
 
-  const cltPjTotal = useMemo(() => sumValues(incomes.filter((i) => i.cltPjIncome)), [incomes]);
-  const vaTotal = useMemo(() => sumValues(incomes.filter((i) => i.voucherIncome)), [incomes]);
+  const perWallet = walletTotals(incomes, []);
 
   return (
     <div>
@@ -50,18 +58,22 @@ export default function Ganhos({ incomes, total, month, onAdd, onEdit, onDelete,
       {selecting ? (
         <SelectionBanner />
       ) : (
-        <Panel className="mb-4 grid gap-6 md:grid-cols-[1.4fr_auto_1fr_auto_1fr] md:items-center">
-          <div className="min-w-0">
+        <Panel className="mb-4 flex flex-col gap-6 md:flex-row md:flex-wrap md:items-center">
+          <div className="min-w-0 md:flex-[1.4]">
             <SummaryLabel>{filtering ? "Total encontrado" : "Total de ganhos"}</SummaryLabel>
             <BigAmount className="mt-1">{fmt(filtering ? sumValues(filtered) : total)}</BigAmount>
             <SummaryMeta>
               {incomes.length} {incomes.length === 1 ? "lançamento" : "lançamentos"} · {monthLabel(month)}
             </SummaryMeta>
           </div>
-          <span className="hidden md:block h-14 w-px bg-line" />
-          <SummaryStat icon={Briefcase} label="CLT/PJ" value={cltPjTotal} />
-          <span className="hidden md:block h-14 w-px bg-line" />
-          <SummaryStat icon={UtensilsCrossed} label="Vale-alimentação" value={vaTotal} />
+          {perWallet.map((w) => (
+            <div key={w.id} className="contents">
+              <span className="hidden md:block h-14 w-px bg-line" />
+              <div className="md:flex-1 min-w-[160px]">
+                <SummaryStat icon={walletIconFor(w.icon)} label={w.name} value={w.recebido} />
+              </div>
+            </div>
+          ))}
         </Panel>
       )}
 
@@ -77,8 +89,7 @@ export default function Ganhos({ incomes, total, month, onAdd, onEdit, onDelete,
             onChange={setOrigin}
             options={[
               { value: "all", label: "Origem: Todas" },
-              { value: "cltPj", label: "Origem: CLT/PJ" },
-              { value: "va", label: "Origem: Vale-alimentação" },
+              ...activeWallets().map((w) => ({ value: w.id, label: `Origem: ${w.name}` })),
               { value: "other", label: "Origem: Outros" },
             ]}
           />
@@ -109,7 +120,7 @@ export default function Ganhos({ incomes, total, month, onAdd, onEdit, onDelete,
                 <span />
               </div>
               {filtered.map((i) => {
-                const o = originOf(i);
+                const names = walletNames(i, "income");
                 return (
                   <div
                     role="row"
@@ -118,7 +129,7 @@ export default function Ganhos({ incomes, total, month, onAdd, onEdit, onDelete,
                   >
                     <div role="cell" className="flex items-center gap-3 min-w-0">
                       {selecting && <Checkbox checked={isSelected(i.id)} onChange={() => onToggleSelect(i.id)} label={`Selecionar ${i.source}`} />}
-                      <IconBubble icon={ORIGIN_ICON[o]} />
+                      <IconBubble icon={iconOfIncome(i)} />
                       <div className="min-w-0">
                         <p className="font-display text-[16px] sm:text-[17px] text-ink truncate flex items-center gap-1.5">
                           <span className="truncate">{i.source}</span>
@@ -128,9 +139,8 @@ export default function Ganhos({ incomes, total, month, onAdd, onEdit, onDelete,
                       </div>
                     </div>
                     <div role="cell" className="hidden md:flex gap-1.5">
-                      {i.cltPjIncome && <Chip>CLT/PJ</Chip>}
-                      {i.voucherIncome && <Chip>VA</Chip>}
-                      {o === "other" && <Chip tone="neutral">Outros</Chip>}
+                      {names.map((n) => <Chip key={n}>{n}</Chip>)}
+                      {names.length === 0 && <Chip tone="neutral">Outros</Chip>}
                     </div>
                     <span role="cell" className="hidden md:block text-[15px] text-muted tabular-nums">
                       {i.receiptDate ? formatDayMonth(i.receiptDate) : "—"}
@@ -140,7 +150,7 @@ export default function Ganhos({ incomes, total, month, onAdd, onEdit, onDelete,
                     </span>
                     <div role="cell" className="col-span-2 md:col-span-1 flex items-center justify-end gap-1">
                       <span className="md:hidden mr-auto text-[13px] text-muted">
-                        {[i.cltPjIncome && "CLT/PJ", i.voucherIncome && "VA", i.receiptDate && formatDayMonth(i.receiptDate)].filter(Boolean).join(" · ")}
+                        {[...names, i.receiptDate && formatDayMonth(i.receiptDate)].filter(Boolean).join(" · ")}
                       </span>
                       <IconAction icon={Pencil} label="Editar" onClick={() => onEdit(i)} />
                       <ActionMenu items={[{ label: "Excluir", icon: Trash2, onClick: () => onDelete(i), danger: true }]} />

@@ -553,3 +553,36 @@ test("nota fiscal: a confirmação diz o mês quando a compra é de outro mês",
   const same = savedMessage({ ...body, date: "2026-12-24" }, { month: "2026-12", expenseCreated: false }, "2026-12");
   assert.doesNotMatch(same, /gasto|desse mês/);
 });
+
+import * as W from "../src/core/wallets.js";
+
+test("carteiras: lançamento antigo cai nas padrão; walletFields espelha as booleanas", () => {
+  W.setWalletRegistry(null);
+  assert.deepEqual(W.walletIdsOf({ paidWithCltPj: true, paidWithVoucher: true }, "expense"), ["default-cltpj", "default-va"]);
+  assert.deepEqual(W.walletIdsOf({ voucherIncome: true }, "income"), ["default-va"]);
+  assert.deepEqual(W.walletIdsOf({ walletIds: ["w1"], paidWithCltPj: true }, "expense"), ["w1"]);
+  assert.deepEqual(W.walletFields(["w1", "default-va"], "expense"), { walletIds: ["w1", "default-va"], paidWithCltPj: false, paidWithVoucher: true });
+  assert.deepEqual(W.walletFields([], "income"), { walletIds: [], cltPjIncome: false, voucherIncome: false });
+});
+
+test("carteiras: totais por carteira ativa, nomes na ordem do cadastro, arquivada some da Sobra", () => {
+  W.setWalletRegistry([
+    { id: "default-cltpj", name: "CLT/PJ", color: "#000000", icon: "Briefcase", archived: false },
+    { id: "w-freela", name: "Freela", color: "#000000", icon: "Laptop", archived: false },
+    { id: "default-va", name: "Vale-alimentação", color: "#000000", icon: "Utensils", archived: true },
+  ]);
+  const incomes = [{ value: 5000, cltPjIncome: true }, { value: 800, walletIds: ["w-freela"] }, { value: 600, voucherIncome: true }];
+  const expenses = [{ value: 100, walletIds: ["w-freela", "default-cltpj"] }, { value: 50, paidWithCltPj: true }];
+  assert.deepEqual(W.walletTotals(incomes, expenses).map((w) => [w.id, w.recebido, w.gasto]), [
+    ["default-cltpj", 5000, 150],
+    ["w-freela", 800, 100],
+  ]);
+  assert.deepEqual(W.walletNames({ walletIds: ["w-freela", "default-cltpj"] }, "expense"), ["CLT/PJ", "Freela"]);
+  assert.deepEqual(W.walletNames({ walletIds: ["sumiu"] }, "expense"), ["Carteira removida"]);
+  // seletor: ativas + a arquivada que o lançamento já usa
+  assert.deepEqual(W.walletOptions(["default-va"]).map((w) => w.id), ["default-cltpj", "w-freela", "default-va"]);
+  assert.equal(W.walletPrefId("va"), "default-va");
+  assert.equal(W.walletPrefId("cltPj"), "default-cltpj");
+  assert.equal(W.walletPrefId("w-freela"), "w-freela");
+  W.setWalletRegistry(null);
+});

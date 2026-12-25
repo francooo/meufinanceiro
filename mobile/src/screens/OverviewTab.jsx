@@ -1,6 +1,6 @@
 /* Inicio — Visao geral (inicio.jpg). */
 import { useMemo } from "react";
-import { Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Circle, Path } from "react-native-svg";
 import { Archive, ArrowDown, ArrowUp, HandCoins, Landmark, PieChart, History, ReceiptText, Sparkles, Tags, Wallet } from "lucide-react-native";
@@ -9,6 +9,7 @@ import { fmt, formatDayMonth, formatRelativeTime } from "../core/format";
 import { buildByCat, buildRecentItems, totalOf } from "../core/group";
 import { buildDonut, buildUpcoming, sobraSummary } from "../core/home";
 import { catMeta } from "../core/catalog";
+import { VA_WALLET_ID, walletNames } from "../core/wallets";
 import { iconFor } from "../ui/icons";
 import { Button, EmptyState, IconBubble, LinkAction, Meter, PageHeader, Panel, SectionTitle } from "../ui/kit";
 import { NUM, useTheme } from "../ui/theme";
@@ -16,11 +17,17 @@ import RaioXCard from "./RaioXCard";
 
 const BAR = { ok: ["#69cb98", "#b4ebc5"], warn: ["#D4A84B", "#e6c47a"], over: ["#C9785A", "#d99a80"] };
 
+/* A carteira em destaque: a escolhida, ou a primeira ativa se a escolhida
+   foi arquivada (ou ainda nao chegou do servidor). */
+const pickWallet = (wallets, id) => wallets.find((w) => w.id === id) || wallets[0] || { id: "", name: "", recebido: 0, gasto: 0 };
+
 function SobraCard({ wallet, onWalletChange, wallets }) {
-  const { recebido, gasto } = wallets[wallet];
+  const current = pickWallet(wallets, wallet);
+  const { recebido, gasto } = current;
   const s = sobraSummary(recebido, gasto);
+  const others = wallets.filter((w) => w.id !== current.id);
   const toggle = (id, label) => {
-    const on = wallet === id;
+    const on = current.id === id;
     return (
       <Touchable
         onPress={() => onWalletChange(id)}
@@ -64,13 +71,18 @@ function SobraCard({ wallet, onWalletChange, wallets }) {
           <Circle key={x} cx={x} cy={y} r={3.5} fill="rgba(110,200,150,0.6)" />
         ))}
       </Svg>
-      <View className="flex-row items-center justify-between gap-2">
-        <Text className="font-display text-[19px] text-white">Sobra do mês</Text>
-        <View className="flex-row items-center rounded-[11px] p-0.5" style={{ borderWidth: 1, borderColor: "rgba(255,255,255,0.15)" }}>
-          {toggle("cltPj", "CLT/PJ")}
-          {toggle("va", "Vale alimentação")}
-        </View>
-      </View>
+      <Text className="font-display text-[19px] text-white">Sobra do mês</Text>
+      {/* Uma por carteira ativa (Configurações › Carteiras); rola na horizontal
+          quando não cabem. */}
+      {wallets.length > 1 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-2 -mx-1" contentContainerStyle={{ paddingHorizontal: 4 }}>
+          <View className="flex-row items-center rounded-[11px] p-0.5" style={{ borderWidth: 1, borderColor: "rgba(255,255,255,0.15)" }}>
+            {wallets.map((w) => <View key={w.id}>{toggle(w.id, w.name)}</View>)}
+          </View>
+        </ScrollView>
+      ) : (
+        <Text className="font-brand text-[12px] mt-1" style={{ color: "rgba(236,253,245,0.75)" }}>{current.name}</Text>
+      )}
       <Text className="font-display text-[36px] leading-[44px] mt-3" style={{ color: s.sobra < 0 ? "#f2b8a2" : "#ffffff", ...NUM }} numberOfLines={1} adjustsFontSizeToFit>
         {fmt(s.sobra)}
       </Text>
@@ -99,22 +111,20 @@ function SobraCard({ wallet, onWalletChange, wallets }) {
         {s.message}
       </Text>
 
-      {/* A OUTRA carteira, sempre visivel junto (como na 1.2.0, que mostrava VA e
-          CLT/PJ lado a lado): trocar o seletor acima so troca qual fica em
-          destaque, nunca esconde uma delas. */}
-      <OtherWallet id={wallet === "cltPj" ? "va" : "cltPj"} values={wallets[wallet === "cltPj" ? "va" : "cltPj"]} />
+      {/* As OUTRAS carteiras, sempre visiveis junto (como na 1.2.0, que mostrava
+          VA e CLT/PJ lado a lado): trocar o seletor acima so troca qual fica em
+          destaque, nunca esconde nenhuma. */}
+      {others.map((w) => <OtherWallet key={w.id} wallet={w} />)}
     </LinearGradient>
   );
 }
 
-/* Rotulos da 1.2.0: VA era Recebido / Usado / Restante; CLT/PJ, Recebido / Gasto / Sobra. */
-const WALLET_LABELS = {
-  va: { title: "Vale alimentação", out: "Usado", left: "Restante" },
-  cltPj: { title: "CLT/PJ", out: "Gasto", left: "Sobra" },
-};
+/* Rotulos da 1.2.0: o vale era Recebido / Usado / Restante; as outras,
+   Recebido / Gasto / Sobra. */
+const labelsFor = (id) => (id === VA_WALLET_ID ? { out: "Usado", left: "Restante" } : { out: "Gasto", left: "Sobra" });
 
-function OtherWallet({ id, values }) {
-  const l = WALLET_LABELS[id];
+function OtherWallet({ wallet: values }) {
+  const l = { title: values.name, ...labelsFor(values.id) };
   const sobra = values.recebido - values.gasto;
   const cell = (label, value, warn) => (
     <View className="flex-1 min-w-0">
@@ -305,7 +315,7 @@ function RecentCard({ expenses, incomes, onEditItem, onGo }) {
           const income = it.kind === "income";
           const meta = income ? null : catMeta(it.item.category);
           const Icon = income ? Landmark : iconFor(meta.icon);
-          const sub = income ? (it.item.cltPjIncome ? "CLT/PJ" : it.item.voucherIncome ? "Vale alimentação" : "Ganho") : it.item.category;
+          const sub = income ? walletNames(it.item, "income").join(" · ") || "Ganho" : it.item.category;
           return (
             /* Toca para editar, como a web. `it.kind` ja e "expense"/"income",
                que e o `mode` esperado pelo EntryModal. */
@@ -386,7 +396,8 @@ function MarketShortcutCard({ onOpenReceipts, onOpenPrices, onOpenPantry, onGo }
 }
 
 export default function OverviewTab({ expenses, incomes, wallet, onWalletChange, wallets, onEditItem, onGo, welcome, onNewIncome, onNewExpense, month, receiptsVersion, onOpenReceipts, onOpenPrices, onOpenPantry }) {
-  const sobra = wallets[wallet].recebido - wallets[wallet].gasto;
+  const w = pickWallet(wallets, wallet);
+  const sobra = w.recebido - w.gasto;
   return (
     <View className="gap-3.5">
       <PageHeader title="Visão geral" subtitle={sobra >= 0 ? "Seu mês em equilíbrio" : "Atenção aos gastos deste mês"} />
