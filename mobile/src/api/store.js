@@ -70,8 +70,11 @@ export const store = {
     return keep("shopping-v2")({
       lists: Array.isArray(d.lists) ? d.lists : [],
       items: Array.isArray(d.items) ? d.items : [],
+      types: Array.isArray(d.types) ? d.types : [],
     });
   },
+  createListType: (body) => request("/api/list-types", { method: "POST", body }),
+  updateListType: (id, changes) => request(`/api/list-types/${encodeURIComponent(id)}`, { method: "PUT", body: changes }),
   createShoppingList: (list) => request("/api/shopping/lists", { method: "POST", body: list }),
   updateShoppingList: (id, changes) =>
     request(`/api/shopping/lists/${encodeURIComponent(id)}`, { method: "PATCH", body: changes }),

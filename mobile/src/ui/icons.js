@@ -3,7 +3,7 @@ import {
   CreditCard, Repeat, Gamepad2, Tag, HandCoins, FileText, AlertTriangle,
   ShoppingCart, Utensils, Coffee, PawPrint, Baby, Plane, Gift, Dumbbell,
   Shirt, Briefcase, Fuel, Wifi, BookOpen, Music, Heart, PiggyBank, Wrench, Pill,
-  Wallet, Banknote, Laptop, Coins,
+  Wallet, Banknote, Laptop, Coins, Hammer, Store, Sparkles, Leaf, Package, PartyPopper,
 } from "lucide-react-native";
 
 /* lucide-react-native expoe os mesmos nomes de lucide-react, entao a string do
@@ -13,7 +13,7 @@ const ICONS = {
   CreditCard, Repeat, Gamepad2, Tag, HandCoins, FileText, AlertTriangle,
   ShoppingCart, Utensils, Coffee, PawPrint, Baby, Plane, Gift, Dumbbell,
   Shirt, Briefcase, Fuel, Wifi, BookOpen, Music, Heart, PiggyBank, Wrench, Pill,
-  Wallet, Banknote, Laptop, Coins,
+  Wallet, Banknote, Laptop, Coins, Hammer, Store, Sparkles, Leaf, Package, PartyPopper,
 };
 
 export const iconFor = (name) => ICONS[name] || Tag;

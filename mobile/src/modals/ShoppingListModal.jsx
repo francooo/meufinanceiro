@@ -6,7 +6,7 @@ import { parseAmount } from "../core/amount";
 import { amountToInput } from "../core/format";
 import { AmountField, Field, TextField } from "../ui/fields";
 
-export default function ShoppingListModal({ visible, list, kind, onClose, onSave }) {
+export default function ShoppingListModal({ visible, list, kind, typeName, onClose, onSave }) {
   const [name, setName] = useState(list?.name || "");
   const [budget, setBudget] = useState(list?.budget ? amountToInput(list.budget) : "");
   const amount = budget.trim() === "" ? null : parseAmount(budget);
@@ -17,7 +17,7 @@ export default function ShoppingListModal({ visible, list, kind, onClose, onSave
     <Sheet
       visible={visible}
       title={list ? "Editar lista" : "Nova lista"}
-      subtitle={kind === "farmacia" ? "Uma lista de farmácia." : "Ex.: Churrasco, Mês, Festa."}
+      subtitle={typeName ? `Uma lista de ${typeName}.` : kind === "farmacia" ? "Uma lista de farmácia." : "Ex.: Churrasco, Mês, Festa."}
       onClose={onClose}
       onSave={() => canSave && onSave({ name: name.trim(), budget: amount || null })}
       canSave={canSave}

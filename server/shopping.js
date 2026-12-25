@@ -8,9 +8,12 @@
 import {
   getShoppingLists, getShoppingItems, createShoppingList, updateShoppingList, createListItem, updateListItem,
   deleteListItem, moveListItems, mergeShoppingLists, checkoutShoppingList, shareShoppingList, NotFoundError, ConflictError,
-  ForbiddenError, MAX_ID_LENGTH,
+  ForbiddenError, MAX_ID_LENGTH, getListTypes, createListType, updateListType,
 } from "./db.js";
 import { LIST_KINDS, sanitizeItemFields, itemProblem } from "./shopping-core.js";
+import {
+  validListTypeId, validListTypeName, reservedListTypeName, validListTypeColor, validListTypeIcon,
+} from "./list-types-core.js";
 
 const MONTH_RE = /^\d{4}-\d{2}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -31,8 +34,12 @@ function fail(res, err, route, label) {
 export function registerShoppingRoutes(app, { requireAuth }) {
   app.get("/api/shopping/lists", requireAuth, async (req, res) => {
     try {
-      const [lists, items] = await Promise.all([getShoppingLists(req.userEmail), getShoppingItems(req.userEmail)]);
-      res.json({ lists, items });
+      /* types: os tipos cadastrados que a pessoa enxerga (as abas além de
+         Mercado e Farmácia). Vem junto para as abas chegarem com as listas. */
+      const [lists, items, types] = await Promise.all([
+        getShoppingLists(req.userEmail), getShoppingItems(req.userEmail), getListTypes(req.userEmail),
+      ]);
+      res.json({ lists, items, types });
     } catch (err) {
       fail(res, err, "GET /api/shopping/lists", "carregar as listas");
     }
@@ -41,7 +48,7 @@ export function registerShoppingRoutes(app, { requireAuth }) {
   app.post("/api/shopping/lists", requireAuth, async (req, res) => {
     const b = req.body || {};
     if (!validId(b.id)) return res.status(400).json({ error: "Id inválido." });
-    if (!LIST_KINDS.includes(b.kind)) return res.status(400).json({ error: "Tipo de lista inválido." });
+    if (!LIST_KINDS.includes(b.kind) && !validListTypeId(b.kind)) return res.status(400).json({ error: "Tipo de lista inválido." });
     if (!filled(b.name)) return res.status(400).json({ error: "Nome obrigatório." });
     if (!validBudget(b.budget)) return res.status(400).json({ error: "Orçamento inválido." });
     if (b.householdId != null && !validId(b.householdId)) return res.status(400).json({ error: "Casa inválida." });
@@ -51,6 +58,55 @@ export function registerShoppingRoutes(app, { requireAuth }) {
       res.status(created ? 201 : 200).json({ ok: true, id: b.id, created });
     } catch (err) {
       fail(res, err, "POST /api/shopping/lists", "criar a lista");
+    }
+  });
+
+  /* ---------- tipos de lista (list-types-core.js) ---------- */
+  app.get("/api/list-types", requireAuth, async (req, res) => {
+    try {
+      res.json({ types: await getListTypes(req.userEmail) });
+    } catch (err) {
+      fail(res, err, "GET /api/list-types", "carregar os tipos de lista");
+    }
+  });
+
+  const typeProblem = (b, creating) => {
+    if (creating || b.name !== undefined) {
+      if (!validListTypeName(b.name)) return "Dê um nome ao tipo de lista (até 40 caracteres).";
+      if (reservedListTypeName(b.name)) return "Mercado e Farmácia já existem. Escolha outro nome.";
+    }
+    if (b.color != null && !validListTypeColor(b.color)) return "Cor inválida.";
+    if (b.icon != null && !validListTypeIcon(b.icon)) return "Ícone inválido.";
+    if (b.categoryId != null && !validId(b.categoryId)) return "Categoria inválida.";
+    if (b.archived !== undefined && typeof b.archived !== "boolean") return "Pedido inválido.";
+    return null;
+  };
+
+  app.post("/api/list-types", requireAuth, async (req, res) => {
+    const b = req.body || {};
+    if (!validListTypeId(b.id)) return res.status(400).json({ error: "Id inválido." });
+    const problem = typeProblem(b, true);
+    if (problem) return res.status(400).json({ error: problem });
+    try {
+      const id = await createListType(req.userEmail, { ...b, name: b.name.trim() });
+      res.status(201).json({ ok: true, id });
+    } catch (err) {
+      fail(res, err, "POST /api/list-types", "criar o tipo de lista");
+    }
+  });
+
+  app.put("/api/list-types/:id", requireAuth, async (req, res) => {
+    const b = req.body || {};
+    const problem = typeProblem(b, false);
+    if (problem) return res.status(400).json({ error: problem });
+    try {
+      await updateListType(req.userEmail, req.params.id, {
+        name: b.name, color: b.color, icon: b.icon, archived: b.archived,
+        categoryId: "categoryId" in b ? b.categoryId ?? null : undefined,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err, "PUT /api/list-types/:id", "salvar o tipo de lista");
     }
   });
 

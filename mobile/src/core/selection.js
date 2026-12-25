@@ -20,6 +20,8 @@ export const SELECTION_SOURCES = {
   wish: { direction: -1, one: "desejo", many: "desejos" },
   mercado: { direction: -1, one: "item de mercado", many: "itens de mercado" },
   farmacia: { direction: -1, one: "item de farmácia", many: "itens de farmácia" },
+  /* Itens das listas dos tipos cadastrados (Pet shop, Construção...). */
+  lista: { direction: -1, one: "item de lista", many: "itens de lista" },
   serasa: { direction: -1, one: "dívida", many: "dívidas" },
 };
 

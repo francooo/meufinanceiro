@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, BackHandler, RefreshControl, Text, View } from "react-native";
+import { Alert, AppState, BackHandler, RefreshControl, ScrollView, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { StatusBar } from "expo-status-bar";
-import { CalendarCheck, CreditCard, Heart, Layers, Pill, ReceiptText, ShoppingCart, Wallet, WifiOff } from "lucide-react-native";
+import { CalendarCheck, CreditCard, Heart, Layers, ListPlus, Pill, ReceiptText, ShoppingCart, Wallet, WifiOff } from "lucide-react-native";
 import { addMonths, monthKey, monthLabel, setHideValues, todayISO } from "../core/format";
 import { totalOf } from "../core/group";
 import { PAYMENT_METHODS, allPaymentMethods, knownCategoryNames, setCategoryRegistry } from "../core/catalog";
@@ -21,7 +21,9 @@ import { useSaveStatus } from "../hooks/useSaveStatus";
 import { SelectionBar, SelectionFab } from "../ui/SelectionBar";
 import { AppHeader, TabBar, sectionOfTab } from "../ui/shell";
 import { MonthAlerts } from "../ui/MonthAlerts";
-import { Panel, Segmented, Skeleton, Toast } from "../ui/kit";
+import { FilterChip, Panel, Segmented, Skeleton, Toast } from "../ui/kit";
+import { iconFor } from "../ui/icons";
+import { customTabs, isBuiltinKind, isListTab, kindOfTab, tabOfKind } from "../core/listTypes";
 import { useTheme } from "../ui/theme";
 import OverviewTab from "./OverviewTab";
 import GastosTab from "./GastosTab";
@@ -701,7 +703,7 @@ export default function HomeScreen({ email, onSignOut }) {
      "Compartilhar com a casa"). A falha fica em houses.error, mostrada no
      painel Casa com "Tentar novamente". */
   useEffect(() => {
-    if (tab === "config" || tab === "mercado" || tab === "farmacia") {
+    if (tab === "config" || isListTab(tab)) {
       housesLoad().catch((err) => console.warn("casas:", err?.message));
     }
   }, [tab, housesLoad]);
@@ -764,12 +766,25 @@ export default function HomeScreen({ email, onSignOut }) {
     applyWallets(await store.loadWallets());
   };
 
+  /* Tipos de lista: vêm com as listas (GET /api/shopping/lists). Em
+     Configurações recarregam junto, para o painel mostrar o erro, se houver. */
+  const [listTypesError, setListTypesError] = useState("");
+  const reloadListTypes = useCallback(async () => {
+    setListTypesError("");
+    try {
+      await shoppingLoad();
+    } catch (err) {
+      if (err?.message !== "unauthorized") setListTypesError(err?.message || "Não foi possível carregar os tipos de lista.");
+    }
+  }, [shoppingLoad]);
+
   useEffect(() => {
     if (tab === "config") {
       reloadCategories();
       reloadWallets();
+      reloadListTypes();
     }
-  }, [tab, reloadCategories, reloadWallets]);
+  }, [tab, reloadCategories, reloadWallets, reloadListTypes]);
 
   const createCategory = async (body) => {
     await store.createCategory(body);
@@ -895,6 +910,7 @@ export default function HomeScreen({ email, onSignOut }) {
       wish: wishlist,
       mercado: shopItemsOf("mercado"),
       farmacia: shopItemsOf("farmacia"),
+      lista: shopping.shop.items.filter((i) => !isBuiltinKind(i.kind)).map((i) => ({ id: i.id, value: itemTotal(i) })),
       serasa,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1077,6 +1093,14 @@ export default function HomeScreen({ email, onSignOut }) {
   };
 
   const kindOf = (t) => (t === "desejos" ? "wish" : t);
+  /* Abas dos tipos de lista cadastrados (Configurações › Tipos de lista). */
+  const typeTabs = useMemo(() => customTabs(shopping.shop.types, shopping.shop.lists), [shopping.shop.types, shopping.shop.lists]);
+  /* A aba de um tipo que foi arquivado (ou de uma casa de onde a pessoa saiu)
+     volta para Mercado. Só depois de as listas chegarem: no boot, types vem vazio. */
+  const typesLoaded = shopping.shop.lists.length > 0;
+  useEffect(() => {
+    if (typesLoaded && tab.startsWith("lista:") && !typeTabs.some((t) => tabOfKind(t.id) === tab)) setTab("mercado");
+  }, [typesLoaded, tab, typeTabs]);
   const subTabs =
     section === "lancamentos" ? (
       <Segmented
@@ -1100,6 +1124,22 @@ export default function HomeScreen({ email, onSignOut }) {
           { value: "farmacia", label: "Farmácia", icon: Pill },
         ]}
       />
+    ) : null;
+  const typeChips =
+    section === "mais" && tab !== "config" ? (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} className="-mt-2 mb-4">
+        {typeTabs.map((t) => (
+          <FilterChip
+            key={t.id}
+            icon={iconFor(t.icon)}
+            label={t.name}
+            active={tab === tabOfKind(t.id)}
+            chevron={false}
+            onPress={() => setTab(tabOfKind(t.id))}
+          />
+        ))}
+        <FilterChip icon={ListPlus} label={typeTabs.length ? "Novo tipo" : "Novo tipo de lista"} chevron={false} onPress={() => setTab("config")} />
+      </ScrollView>
     ) : null;
 
   const content = loading ? (
@@ -1210,13 +1250,18 @@ export default function HomeScreen({ email, onSignOut }) {
       onRetryWallets={reloadWallets}
       onCreateWallet={createWallet}
       onUpdateWallet={updateWallet}
+      listTypes={shopping.shop.lists.length > 0 ? shopping.shop.types.filter((t) => t.mine !== false) : null}
+      listTypesError={listTypesError}
+      onRetryListTypes={reloadListTypes}
+      onCreateListType={shopping.createType}
+      onUpdateListType={shopping.updateType}
       houses={houses}
     />
-  ) : tab === "mercado" || tab === "farmacia" ? (
+  ) : isListTab(tab) ? (
     <ShoppingTab
       key={tab}
-      kind={tab}
-      {...selProps(tab)}
+      kind={kindOfTab(tab)}
+      {...selProps(isBuiltinKind(tab) ? tab : "lista")}
       shop={shopping.shop}
       actions={shopping}
       month={month}
@@ -1300,6 +1345,7 @@ export default function HomeScreen({ email, onSignOut }) {
               1.2.0. Fora de Configuracoes, onde nao tem relacao com o mes. */}
           {!loading && !error && tab !== "config" ? <MonthAlerts expenses={expenses} incomes={incomes} /> : null}
           {subTabs}
+          {typeChips}
           {content}
         </KeyboardAwareScrollView>
 

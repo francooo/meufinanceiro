@@ -94,7 +94,9 @@ test("cria lista e item com os campos novos; reenviar não duplica", async () =>
 });
 
 test("validação: tipo, nome, quantidade, unidade e lista inexistente", async () => {
-  assert.equal((await post("/api/shopping/lists", { id: "x", kind: "padaria", name: "Pão" })).status, 400);
+  /* "padaria" poderia ser um tipo cadastrado (list-types.test.mjs): sem ele, 404. */
+  assert.equal((await post("/api/shopping/lists", { id: "x", kind: "padaria", name: "Pão" })).status, 404);
+  assert.equal((await post("/api/shopping/lists", { id: "x", kind: "default-x", name: "Pão" })).status, 400);
   assert.equal((await post("/api/shopping/lists", { id: "x", kind: "mercado", name: " " })).status, 400);
   assert.equal((await post("/api/shopping/lists", { id: "x", kind: "mercado", name: "A", budget: -1 })).status, 400);
   assert.equal((await post("/api/shopping/items", { id: "i", listId: "default-mercado", title: "" })).status, 400);

@@ -14,9 +14,10 @@ import { Alert } from "react-native";
 import { store } from "../api/store";
 import { readCache, writeCache } from "../api/cache";
 import { defaultListId } from "../core/shopping";
+import { setListTypeRegistry } from "../core/listTypes";
 import { uid } from "../core/uid";
 
-const EMPTY = { lists: [], items: [] };
+const EMPTY = { lists: [], items: [], types: [] };
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -32,6 +33,7 @@ export function useShopping({ track }) {
     setShopState((prev) => {
       const next = typeof fn === "function" ? fn(prev) : fn;
       shopRef.current = next;
+      setListTypeRegistry(next.types);
       return next;
     });
   }, []);
@@ -45,7 +47,7 @@ export function useShopping({ track }) {
 
   const hydrateFromCache = useCallback(async () => {
     const c = await readCache("shopping-v2");
-    if (c && Array.isArray(c.lists) && Array.isArray(c.items)) setShop(c);
+    if (c && Array.isArray(c.lists) && Array.isArray(c.items)) setShop({ types: [], ...c });
   }, [setShop]);
 
   /* Recarga silenciosa (lista da casa aberta, app de volta do segundo plano):
@@ -171,6 +173,7 @@ export function useShopping({ track }) {
     const out = await write(
       "Não foi possível juntar as listas",
       (s) => ({
+        ...s,
         lists: s.lists.map((l) => (l.id === fromId && !fromId.startsWith("default-") ? { ...l, archivedAt: today() } : l)),
         items: s.items.map((i) => (i.listId === fromId ? { ...i, listId: intoId } : i)),
       }),
@@ -194,7 +197,20 @@ export function useShopping({ track }) {
     return out;
   };
 
+  /* Tipos de lista (Configurações): gravam e recarregam tudo, porque a aba
+     nova precisa das listas e o arquivamento muda as abas. Lançam em falha:
+     a folha mostra o erro e continua aberta com o mesmo id. */
+  const createType = async (body) => {
+    await store.createListType(body);
+    await load();
+  };
+  const updateType = async (id, changes) => {
+    await store.updateListType(id, changes);
+    await load();
+  };
+
   return {
+    createType, updateType,
     shop, load, refresh, hydrateFromCache, shareList, createItem, updateItem, deleteItem, toggleCart, toggleDone, setShelfPrice,
     moveItems, undoMove, createList, updateList, mergeLists, undoMerge, checkout, defaultListId,
   };

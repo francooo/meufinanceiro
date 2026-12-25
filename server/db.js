@@ -4,6 +4,7 @@ import { CHECKOUT_CATEGORY as RECEIPT_CATEGORY } from "./shopping-core.js";
 import { LIST_KINDS, DEFAULT_LIST_NAME, CHECKOUT_CATEGORY, defaultListId, parseQuantityText, sumItems } from "./shopping-core.js";
 import { DEFAULT_CATEGORIES, CATEGORY_FALLBACK, roleOf, activeNames } from "./categories-core.js";
 import { DEFAULT_WALLETS, WALLET_FALLBACK, WALLET_IDS_SQL, resolveWalletIds, legacyFlags } from "./wallets-core.js";
+import { LIST_TYPE_FALLBACK, ORPHAN_TYPE_NAME, isBuiltinKind } from "./list-types-core.js";
 
 const { Pool } = pg;
 
@@ -74,7 +75,7 @@ const MIGRATION_LOCK = 724_310_552;
    mesmo sem ter o que fazer, e seguravam essa trava até o fim da transação
    enquanto outra instância já atendia pedidos — o "deadlock detected" do
    GET /api/data (24/12/2026). */
-const SCHEMA_VERSION = "schema_2026_12_24_carteiras";
+const SCHEMA_VERSION = "schema_2026_12_25_tipos_lista";
 
 async function schemaIsCurrent() {
   try {
@@ -324,6 +325,7 @@ export async function migrate({ force = false } = {}) {
     await migratePantry(client);
     await migrateCategories(client);
     await migrateWallets(client);
+    await migrateListTypes(client);
     await runOnce(client, "shopping_qty_v1", backfillShoppingQty);
     await client.query("INSERT INTO app_migrations (id) VALUES ($1) ON CONFLICT DO NOTHING", [SCHEMA_VERSION]);
 
@@ -494,6 +496,26 @@ async function migrateWallets(client) {
   await client.query("CREATE UNIQUE INDEX IF NOT EXISTS wallets_user_name_idx ON wallets (user_email, lower(name))");
   await client.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS wallet_ids TEXT[] DEFAULT NULL");
   await client.query("ALTER TABLE incomes ADD COLUMN IF NOT EXISTS wallet_ids TEXT[] DEFAULT NULL");
+}
+
+/* Tipos de lista cadastrados por conta (list-types-core.js). O id do tipo é o
+   `kind` das listas dele; category_id é a categoria sugerida ao finalizar. */
+async function migrateListTypes(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS list_types (
+      user_email  TEXT NOT NULL,
+      id          TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      color       TEXT NOT NULL,
+      icon        TEXT NOT NULL,
+      category_id TEXT DEFAULT NULL,
+      archived_at TIMESTAMPTZ DEFAULT NULL,
+      order_index INTEGER DEFAULT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_email, id)
+    );
+  `);
+  await client.query("CREATE UNIQUE INDEX IF NOT EXISTS list_types_user_name_idx ON list_types (user_email, lower(name))");
 }
 
 async function migratePantry(client) {
@@ -985,6 +1007,7 @@ export async function deleteUserData(email) {
     await client.query("DELETE FROM shopping_lists WHERE user_email = $1", [u]);
     await client.query("DELETE FROM categories WHERE user_email = $1", [u]);
     await client.query("DELETE FROM wallets WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM list_types WHERE user_email = $1", [u]);
     /* Casas: sai de todas (a ultima pessoa a sair leva a casa junto) e o
        e-mail some do "quem adicionou" dos itens que ficam com os outros. */
     const { rows: houses } = await client.query("SELECT household_id FROM household_members WHERE user_email = $1", [u]);
@@ -1737,6 +1760,9 @@ export async function getShoppingItems(email) {
 /* Com householdId a lista ja nasce da casa (a pessoa precisa morar nela). */
 export async function createShoppingList(email, l) {
   const u = normalizeEmail(email);
+  if (!isBuiltinKind(l.kind) && !(await listTypeUsable(pool, u, l.kind))) {
+    throw new NotFoundError("Tipo de lista não encontrado.");
+  }
   let owner = u;
   if (l.householdId) {
     await requireMember(pool, u, l.householdId);
@@ -1919,7 +1945,7 @@ export async function checkoutShoppingList(email, listId, opts) {
     expenseCreated = await createExpenseItem(u, opts.month, {
       id: opts.expenseId,
       description: label,
-      category: opts.category || CHECKOUT_CATEGORY[list.kind],
+      category: opts.category || CHECKOUT_CATEGORY[list.kind] || (await listTypeCategory(u, list.kind)) || CHECKOUT_CATEGORY.mercado,
       value: total,
       paymentMethod: opts.paymentMethod || null,
       note: `${items.length} ${items.length === 1 ? "item" : "itens"} da lista`,
@@ -1934,6 +1960,137 @@ export async function checkoutShoppingList(email, listId, opts) {
     );
   }
   return { count: items.length, total, expenseCreated };
+}
+
+/* ---------- tipos de lista (list-types-core.js) ----------
+   Cada conta cadastra os seus; Mercado e Farmácia são embutidos e não entram
+   aqui. Arquivar tira a aba; as listas e os itens ficam. */
+
+const LIST_TYPE_COLUMNS = `id, name, color, icon, category_id AS "categoryId", archived_at IS NOT NULL AS archived`;
+
+/* Os tipos que a pessoa enxerga: os dela (inclusive arquivados, para o
+   cadastro) e os das listas da casa criadas por outro morador, com mine=false.
+   Lista de casa cujo tipo sumiu ganha um tipo de nome genérico: a lista não
+   pode desaparecer da tela. */
+export async function getListTypes(email) {
+  const u = normalizeEmail(email);
+  const owners = await principalsOf(pool, u);
+  const [{ rows: own }, { rows: used }] = await Promise.all([
+    pool.query(
+      `SELECT ${LIST_TYPE_COLUMNS} FROM list_types WHERE user_email = $1
+        ORDER BY archived_at IS NOT NULL, order_index NULLS LAST, lower(name)`,
+      [u]
+    ),
+    pool.query("SELECT DISTINCT kind FROM shopping_lists WHERE user_email = ANY($1::text[]) AND archived_at IS NULL", [owners]),
+  ]);
+  const mine = new Set(own.map((t) => t.id));
+  const missing = used.map((r) => r.kind).filter((k) => !isBuiltinKind(k) && !mine.has(k));
+  const out = own.map((t) => ({ ...t, mine: true }));
+  if (missing.length === 0) return out;
+  const { rows: foreign } = await pool.query(
+    `SELECT DISTINCT ON (t.id) t.id, t.name, t.color, t.icon
+       FROM list_types t
+      WHERE t.id = ANY($1::text[])
+        AND t.user_email IN (SELECT m.user_email FROM household_members m
+                              WHERE m.household_id IN (SELECT household_id FROM household_members WHERE user_email = $2))
+      ORDER BY t.id, t.created_at`,
+    [missing, u]
+  );
+  const found = new Map(foreign.map((t) => [t.id, t]));
+  for (const id of missing) {
+    const t = found.get(id);
+    out.push(
+      t
+        ? { ...t, categoryId: null, archived: false, mine: false }
+        : { id, name: ORPHAN_TYPE_NAME, color: LIST_TYPE_FALLBACK.color, icon: LIST_TYPE_FALLBACK.icon, categoryId: null, archived: false, mine: false }
+    );
+  }
+  return out;
+}
+
+/* Pode criar lista desse tipo: é dela e está ativo, ou é de outro morador e
+   ela já enxerga uma lista dele (lista da casa). */
+async function listTypeUsable(q, u, kind) {
+  const { rows } = await q.query("SELECT archived_at FROM list_types WHERE user_email = $1 AND id = $2", [u, kind]);
+  if (rows[0]) return !rows[0].archived_at;
+  const owners = await principalsOf(q, u);
+  const { rowCount: seen } = await q.query(
+    "SELECT 1 FROM shopping_lists WHERE user_email = ANY($1::text[]) AND kind = $2 LIMIT 1",
+    [owners, kind]
+  );
+  return seen > 0;
+}
+
+/* Categoria sugerida do tipo, se ainda ativa no cadastro da pessoa. */
+async function listTypeCategory(u, kind) {
+  const { rows } = await pool.query(
+    `SELECT c.name FROM list_types t
+       JOIN categories c ON c.user_email = t.user_email AND c.id = t.category_id AND c.archived_at IS NULL
+      WHERE t.user_email = $1 AND t.id = $2`,
+    [u, kind]
+  );
+  return rows[0]?.name || null;
+}
+
+/* Id repetido (o mesmo envio de novo) devolve o mesmo id; o mesmo nome
+   arquivado volta a valer; ativo é conflito. */
+export async function createListType(email, { id, name, color, icon, categoryId }) {
+  const u = normalizeEmail(email);
+  const clean = String(name || "").trim().slice(0, 40);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rowCount } = await client.query("SELECT 1 FROM list_types WHERE user_email = $1 AND id = $2", [u, id]);
+    if (rowCount > 0) return id;
+    const { rows: same } = await client.query(
+      "SELECT id, archived_at FROM list_types WHERE user_email = $1 AND lower(name) = lower($2)",
+      [u, clean]
+    );
+    if (same[0] && !same[0].archived_at) throw new ConflictError("Já existe um tipo de lista com esse nome.");
+    if (same[0]) {
+      await client.query(
+        `UPDATE list_types SET archived_at = NULL, color = COALESCE($3, color), icon = COALESCE($4, icon),
+                category_id = COALESCE($5, category_id) WHERE user_email = $1 AND id = $2`,
+        [u, same[0].id, color || null, icon || null, categoryId || null]
+      );
+      return same[0].id;
+    }
+    const { rows: max } = await client.query("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM list_types WHERE user_email = $1", [u]);
+    await client.query(
+      "INSERT INTO list_types (user_email, id, name, color, icon, category_id, order_index) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [u, id, clean, color || LIST_TYPE_FALLBACK.color, icon || LIST_TYPE_FALLBACK.icon, categoryId || null, max[0].n]
+    );
+    return id;
+  });
+}
+
+/* categoryId: undefined não mexe; null tira a sugestão. */
+export async function updateListType(email, id, { name, color, icon, categoryId, archived }) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rowCount } = await client.query("SELECT 1 FROM list_types WHERE user_email = $1 AND id = $2", [u, id]);
+    if (rowCount === 0) throw new NotFoundError("Tipo de lista não encontrado.");
+    if (typeof name === "string" && name.trim()) {
+      const clean = name.trim().slice(0, 40);
+      const { rowCount: clash } = await client.query(
+        "SELECT 1 FROM list_types WHERE user_email = $1 AND lower(name) = lower($2) AND id <> $3",
+        [u, clean, id]
+      );
+      if (clash > 0) throw new ConflictError("Já existe um tipo de lista com esse nome.");
+      await client.query("UPDATE list_types SET name = $3 WHERE user_email = $1 AND id = $2", [u, id, clean]);
+    }
+    if (color) await client.query("UPDATE list_types SET color = $3 WHERE user_email = $1 AND id = $2", [u, id, color]);
+    if (icon) await client.query("UPDATE list_types SET icon = $3 WHERE user_email = $1 AND id = $2", [u, id, icon]);
+    if (categoryId !== undefined) {
+      await client.query("UPDATE list_types SET category_id = $3 WHERE user_email = $1 AND id = $2", [u, id, categoryId || null]);
+    }
+    if (typeof archived === "boolean") {
+      await client.query(
+        `UPDATE list_types SET archived_at = ${archived ? "COALESCE(archived_at, now())" : "NULL"} WHERE user_email = $1 AND id = $2`,
+        [u, id]
+      );
+    }
+  });
 }
 
 /* ---------- despensa (fase 6) ---------- */

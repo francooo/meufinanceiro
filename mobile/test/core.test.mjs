@@ -586,3 +586,38 @@ test("carteiras: totais por carteira ativa, nomes na ordem do cadastro, arquivad
   assert.equal(W.walletPrefId("w-freela"), "w-freela");
   W.setWalletRegistry(null);
 });
+
+test("tipos de lista: abas, nome e ícone, e a categoria sugerida ao finalizar", async () => {
+  const L = await import("../src/core/listTypes.js");
+  const C = await import("../src/core/catalog.js");
+  const types = [
+    { id: "t-pet", name: "Pet shop", color: "#2F9E44", icon: "PawPrint", categoryId: "default-lazer", archived: false, mine: true },
+    { id: "t-old", name: "Antigo", color: "#000000", icon: "Gift", categoryId: null, archived: true, mine: true },
+    { id: "t-casa", name: "Obra da Ana", color: "#000000", icon: "Hammer", categoryId: null, archived: false, mine: false },
+    { id: "t-sem", name: "Sem lista", color: "#000000", icon: "Gift", categoryId: null, archived: false, mine: false },
+  ];
+  const lists = [{ id: "l1", kind: "t-casa", archivedAt: null }, { id: "l2", kind: "t-sem", archivedAt: "2025-01-01" }];
+  // ativos da pessoa + os da casa que têm lista visível
+  assert.deepEqual(L.customTabs(types, lists).map((t) => t.id), ["t-pet", "t-casa"]);
+  assert.equal(L.tabOfKind("mercado"), "mercado");
+  assert.equal(L.tabOfKind("t-pet"), "lista:t-pet");
+  assert.equal(L.kindOfTab("lista:t-pet"), "t-pet");
+  assert.equal(L.isListTab("farmacia"), true);
+  assert.equal(L.isListTab("desejos"), false);
+  assert.equal(L.kindMeta("t-pet", types).name, "Pet shop");
+  assert.equal(L.kindMeta("farmacia", types).name, "Farmácia");
+  assert.equal(L.kindMeta("sumiu", types).name, "Outras listas");
+  assert.equal(L.reservedListTypeName(" farmácia "), true);
+
+  L.setListTypeRegistry(types);
+  C.setCategoryRegistry([
+    { id: "default-casa", scope: "expense", name: "Casa / Utilidades", archived: false },
+    { id: "default-saude", scope: "expense", name: "Saúde", archived: false },
+    { id: "default-lazer", scope: "expense", name: "Lazer / Hobbies", archived: false },
+  ]);
+  assert.equal(C.checkoutCategoryFor("t-pet"), "Lazer / Hobbies");
+  assert.equal(C.checkoutCategoryFor("t-casa"), "Casa / Utilidades"); // sem sugestão: a do Mercado
+  assert.equal(C.checkoutCategoryFor("farmacia"), "Saúde");
+  L.setListTypeRegistry([]);
+  C.setCategoryRegistry(null);
+});
