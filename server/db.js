@@ -2,7 +2,7 @@ import pg from "pg";
 import { randomUUID } from "node:crypto";
 import { CHECKOUT_CATEGORY as RECEIPT_CATEGORY } from "./shopping-core.js";
 import { LIST_KINDS, DEFAULT_LIST_NAME, CHECKOUT_CATEGORY, defaultListId, parseQuantityText, sumItems } from "./shopping-core.js";
-import { DEFAULT_CATEGORIES, CATEGORY_FALLBACK, roleOf, activeNames } from "./categories-core.js";
+import { DEFAULT_CATEGORIES, CATEGORY_FALLBACK, CHECKOUT_CATEGORY_IDS, roleOf, activeNames } from "./categories-core.js";
 import { DEFAULT_WALLETS, WALLET_FALLBACK, WALLET_IDS_SQL, resolveWalletIds, legacyFlags } from "./wallets-core.js";
 import { LIST_TYPE_FALLBACK, ORPHAN_TYPE_NAME, isBuiltinKind } from "./list-types-core.js";
 import { productMatchKey, linkMap, resolveKey } from "./receipt-core.js";
@@ -1303,6 +1303,23 @@ for (const c of DEFAULT_CATEGORIES) {
 
 async function ensureCategories(q, u) {
   const d = DEFAULT_CATEGORIES;
+  /* Categoria padrão nova (Alimentação) que a pessoa já tinha criado com o
+     mesmo nome: a dela passa a ter o id fixo, sem duplicar e sem mexer nos
+     gastos (eles guardam o nome). Os tipos de lista que apontavam para ela
+     seguem apontando. */
+  const { rows: adopt } = await q.query(
+    `SELECT c.id AS old_id, d.id AS new_id
+       FROM categories c
+       JOIN unnest($2::text[], $3::text[], $4::text[]) AS d(id, scope, name)
+         ON c.scope = d.scope AND lower(c.name) = lower(d.name) AND c.id <> d.id
+      WHERE c.user_email = $1
+        AND NOT EXISTS (SELECT 1 FROM categories x WHERE x.user_email = $1 AND x.id = d.id)`,
+    [u, d.map((c) => c.id), d.map((c) => c.scope), d.map((c) => c.name)]
+  );
+  for (const a of adopt) {
+    await q.query("UPDATE categories SET id = $3 WHERE user_email = $1 AND id = $2", [u, a.old_id, a.new_id]);
+    await q.query("UPDATE list_types SET category_id = $3 WHERE user_email = $1 AND category_id = $2", [u, a.old_id, a.new_id]);
+  }
   await q.query(
     `INSERT INTO categories (user_email, id, scope, name, color, icon, order_index)
      SELECT $1, d.id, d.scope, d.name, d.color, d.icon, d.ord
@@ -1322,6 +1339,23 @@ async function ensureCategories(q, u) {
       [u, scope, CATEGORY_FALLBACK.color, CATEGORY_FALLBACK.icon]
     );
   }
+}
+
+/* Nome da categoria sugerida para o gasto da nota ou do "Finalizar compra"
+   de Mercado/Farmácia (CHECKOUT_CATEGORY_IDS), ou null para tipo cadastrado. */
+async function checkoutCategoryName(u, kind) {
+  const ids = CHECKOUT_CATEGORY_IDS[kind];
+  if (!ids) return null;
+  await ensureCategories(pool, u);
+  const { rows } = await pool.query(
+    "SELECT id, name FROM categories WHERE user_email = $1 AND id = ANY($2::text[]) AND archived_at IS NULL",
+    [u, ids]
+  );
+  for (const id of ids) {
+    const r = rows.find((x) => x.id === id);
+    if (r) return r.name;
+  }
+  return null;
 }
 
 /* O cadastro inteiro da pessoa (ativas primeiro). `role: "cards"` marca a
@@ -1959,7 +1993,13 @@ export async function checkoutShoppingList(email, listId, opts) {
     expenseCreated = await createExpenseItem(u, opts.month, {
       id: opts.expenseId,
       description: label,
-      category: opts.category || CHECKOUT_CATEGORY[list.kind] || (await listTypeCategory(u, list.kind)) || CHECKOUT_CATEGORY.mercado,
+      category:
+        opts.category ||
+        (await checkoutCategoryName(u, list.kind)) ||
+        CHECKOUT_CATEGORY[list.kind] ||
+        (await listTypeCategory(u, list.kind)) ||
+        (await checkoutCategoryName(u, "mercado")) ||
+        CHECKOUT_CATEGORY.mercado,
       value: total,
       paymentMethod: opts.paymentMethod || null,
       note: `${items.length} ${items.length === 1 ? "item" : "itens"} da lista`,
@@ -2606,7 +2646,7 @@ export async function createReceipt(email, id, r, opts) {
     expenseCreated = await createExpenseItem(u, month, {
       id: opts.expenseId,
       description: r.storeName,
-      category: opts.category || RECEIPT_CATEGORY[r.kind] || RECEIPT_CATEGORY.mercado,
+      category: opts.category || (await checkoutCategoryName(u, r.kind)) || RECEIPT_CATEGORY[r.kind] || RECEIPT_CATEGORY.mercado,
       value: r.total,
       paymentMethod: opts.paymentMethod || null,
       note: `Nota fiscal · ${r.items.length} ${r.items.length === 1 ? "item" : "itens"}`,

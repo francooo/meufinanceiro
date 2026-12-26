@@ -15,7 +15,8 @@ export const DEFAULT_LIST_NAME = { mercado: "Mercado", farmacia: "Farmácia" };
 
 /* Categoria do gasto lançado ao finalizar, quando o app não manda outra. As
    categorias padrão não têm "Alimentação"; estas são as mais próximas. */
-export const CHECKOUT_CATEGORY = { mercado: "Casa / Utilidades", farmacia: "Saúde" };
+/* Nome usado só quando o cadastro da conta não resolve (ver CHECKOUT_CATEGORY_IDS). */
+export const CHECKOUT_CATEGORY = { mercado: "Alimentação", farmacia: "Saúde" };
 
 const UNIT_ALIASES = {
   un: "un", und: "un", unid: "un", unidade: "un", unidades: "un", u: "un",

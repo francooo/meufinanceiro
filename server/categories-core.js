@@ -42,12 +42,18 @@ export const DEFAULT_CATEGORIES = [
   { id: CARDS_CATEGORY_ID, scope: "expense", name: "Cartões / Financeiro", color: "#D6493B", icon: "CreditCard" },
   { id: "default-assinaturas", scope: "expense", name: "Assinaturas / Serviços", color: "#B5892E", icon: "Repeat" },
   { id: "default-lazer", scope: "expense", name: "Lazer / Hobbies", color: "#E64980", icon: "Gamepad2" },
+  { id: "default-alimentacao", scope: "expense", name: "Alimentação", color: "#0B7285", icon: "ShoppingCart" },
   { id: "default-debt-cartao", scope: "debt", name: "Cartão de crédito", color: "#D6493B", icon: "CreditCard" },
   { id: "default-debt-emprestimo", scope: "debt", name: "Empréstimo", color: "#7A5AF8", icon: "HandCoins" },
   { id: "default-debt-financiamento", scope: "debt", name: "Financiamento", color: "#1098AD", icon: "FileText" },
   { id: "default-debt-atrasada", scope: "debt", name: "Conta atrasada", color: "#E8873C", icon: "AlertTriangle" },
   { id: "default-debt-outros", scope: "debt", name: "Outros", color: "#64748B", icon: "Tag" },
 ];
+
+/* Categoria sugerida para o gasto da nota fiscal e do "Finalizar compra",
+   pelo id (vale mesmo renomeada). A primeira ativa da lista ganha: Mercado vai
+   para Alimentação e, se ela estiver arquivada, para Casa / Utilidades. */
+export const CHECKOUT_CATEGORY_IDS = { mercado: ["default-alimentacao", "default-casa"], farmacia: ["default-saude"] };
 
 export const roleOf = (id) => (id === CARDS_CATEGORY_ID ? "cards" : null);
 

@@ -17,7 +17,7 @@ export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
    que não pode ser importado aqui por trazer componentes React. */
 export const DEFAULT_CATS = [
   "Moradia", "Educação", "Saúde", "Casa / Utilidades", "Telefonia", "Impostos",
-  "Transporte", "Cartões / Financeiro", "Assinaturas / Serviços", "Lazer / Hobbies",
+  "Transporte", "Cartões / Financeiro", "Assinaturas / Serviços", "Lazer / Hobbies", "Alimentação",
 ];
 
 /** Padrão + as categorias personalizadas que a pessoa já usou, sem repetir. */
@@ -304,7 +304,7 @@ export function systemPrompt({ month, today, months, categories, paymentMethods,
     `Para perguntas sobre um mês diferente do que está nos dados abaixo, chame ${READ_TOOL} com esse mês antes de responder.`,
     "Regras:",
     "- Preencha só o que o usuário disse ou o que está claro na conversa. NUNCA invente valor.",
-    "- Categoria: escolha da lista quando for óbvio (mercado → Casa / Utilidades, uber → Transporte, remédio → Saúde). Se não for óbvio, deixe vazia.",
+    "- Categoria: escolha da lista quando for óbvio (mercado → Alimentação, uber → Transporte, remédio → Saúde). Se não for óbvio, deixe vazia.",
     "- 'Descontar do CLT', 'do CLT-PJ', 'do salário' ⇒ paidWithCltPj = true. 'Vale', 'VR', 'VA' ⇒ vale.",
     "- 'No mês atual' ⇒ month = mês corrente. Sem menção a mês ⇒ não preencha month.",
     "- Se o usuário completar um pedido anterior, chame a ferramenta de novo com TODOS os campos reunidos.",

@@ -87,7 +87,7 @@ test("grava a nota, lança UM gasto no mês da compra e lista com os itens", asy
   assert.equal(expenses[0].description, "Atacadão");
   assert.equal(expenses[0].value, 40);
   assert.equal(expenses[0].paymentMethod, "Pix");
-  assert.equal(expenses[0].category, "Casa / Utilidades");
+  assert.equal(expenses[0].category, "Alimentação");
 
   const { receipts } = await (await call("GET", `/api/receipts?month=${MONTH}`)).json();
   assert.equal(receipts.length, 1);
