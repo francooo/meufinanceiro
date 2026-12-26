@@ -3,7 +3,20 @@
    (POST /api/receipts). As contas daqui são de EXIBIÇÃO: espelho de
    server/receipt-core.js (checkTotals, matchListItems, normalizeProductName). */
 
+import { fmt } from "./format.js";
+
 export const MAX_PHOTOS = 3;
+
+/* Filtros da tela de Preços → query string (só os preenchidos). */
+const priceQuery = ({ q, kind, period, store, compared } = {}) => {
+  const p = new URLSearchParams();
+  if (q && q.trim()) p.set("q", q.trim());
+  if (kind) p.set("kind", kind);
+  if (period && period !== "all") p.set("period", period);
+  if (store) p.set("store", store);
+  if (compared) p.set("compared", "1");
+  return p.toString();
+};
 
 async function api(path, { method = "GET", body, form } = {}) {
   const res = await fetch(path, {
@@ -52,7 +65,11 @@ export const receiptsApi = {
   save: (body) => api("/api/receipts", { method: "POST", body }),
   list: async (month) => (await api(`/api/receipts?month=${encodeURIComponent(month)}`)).receipts || [],
   remove: (id) => api(`/api/receipts/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  prices: async (q) => (await api(`/api/prices?q=${encodeURIComponent(q || "")}`)).products || [],
+  /* { products, stores, ranking }. Filtros: q, kind, period, store, compared. */
+  prices: (f = {}) => api(`/api/prices?${priceQuery(f)}`),
+  setPieces: (receiptId, idx, pieces) => api(`/api/receipts/${encodeURIComponent(receiptId)}/items/${idx}`, { method: "PATCH", body: { pieces } }),
+  linkProducts: (aliasKey, targetKey) => api("/api/prices/links", { method: "POST", body: { aliasKey, targetKey } }),
+  unlinkProduct: (aliasKey) => api(`/api/prices/links/${encodeURIComponent(aliasKey)}`, { method: "DELETE" }),
   inflation: () => api("/api/prices/inflation"),
   summary: (month) => api(`/api/receipts/summary?month=${encodeURIComponent(month)}`),
   /* Foto da etiqueta no Modo Mercado: devolve { name, price, unit, ... }.
@@ -66,6 +83,41 @@ export const receiptsApi = {
 };
 
 const round2 = (n) => Math.round(n * 100) / 100;
+
+/* ---------- Preços: exibição (espelho de mobile/src/core/receipts.js) ----------
+   0,098 kg vira "98 g"; 1,5 kg fica "1,5 kg"; 3 un vira "3 un". */
+const qtyNum = (n) => String(Math.round(n * 1000) / 1000).replace(".", ",");
+export function receiptQty(qty, unit) {
+  const q = Number(qty);
+  if (!Number.isFinite(q) || q <= 0) return "";
+  if (unit === "kg" && q < 1) return `${Math.round(q * 1000)} g`;
+  if (unit === "l" && q < 1) return `${Math.round(q * 1000)} ml`;
+  return `${qtyNum(q)} ${unit === "l" ? "L" : unit || "un"}`;
+}
+
+/* Uma compra no histórico: "Pago R$ 7,54 · 98 g a R$ 76,94/kg · 6 peças
+   (R$ 1,26/peça)". Peças só existem quando a pessoa informou. */
+export function purchaseLine(h) {
+  const parts = [];
+  if (h.total != null) parts.push(`Pago ${fmt(h.total)}`);
+  const q = receiptQty(h.qty, h.unit);
+  parts.push(q ? `${q} a ${fmt(h.unitPrice)}/${h.unit === "l" ? "L" : h.unit || "un"}` : `${fmt(h.unitPrice)}/${h.unit || "un"}`);
+  if (h.pieces) parts.push(`${h.pieces} ${h.pieces === 1 ? "peça" : "peças"} (${fmt(h.piecePrice)}/peça)`);
+  return parts.join(" · ");
+}
+
+/* Tag de comparação na linha do produto. Com loja filtrada, fala dela. */
+export function cheapestTag(p, store) {
+  const c = p?.cheapest;
+  if (!c) return null;
+  if (store) {
+    if (c.store === store) return { good: true, text: "Mais barato aqui" };
+    const here = (p.byStore || []).find((s) => s.store === store);
+    if (here && here.unitPrice > c.unitPrice) return { good: false, text: `${fmt(here.unitPrice - c.unitPrice)} mais caro que em ${c.store}` };
+    return null;
+  }
+  return { good: true, text: `Mais barato: ${c.store} · −${String(c.savingPct).replace(".", ",")}%` };
+}
 
 export function checkTotals(items, discount, total) {
   const itemsSum = round2((items || []).reduce((s, i) => s + (Number(i.total) || 0), 0));

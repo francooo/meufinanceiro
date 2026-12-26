@@ -5,6 +5,7 @@ import { LIST_KINDS, DEFAULT_LIST_NAME, CHECKOUT_CATEGORY, defaultListId, parseQ
 import { DEFAULT_CATEGORIES, CATEGORY_FALLBACK, roleOf, activeNames } from "./categories-core.js";
 import { DEFAULT_WALLETS, WALLET_FALLBACK, WALLET_IDS_SQL, resolveWalletIds, legacyFlags } from "./wallets-core.js";
 import { LIST_TYPE_FALLBACK, ORPHAN_TYPE_NAME, isBuiltinKind } from "./list-types-core.js";
+import { productMatchKey, linkMap, resolveKey } from "./receipt-core.js";
 
 const { Pool } = pg;
 
@@ -75,7 +76,7 @@ const MIGRATION_LOCK = 724_310_552;
    mesmo sem ter o que fazer, e seguravam essa trava até o fim da transação
    enquanto outra instância já atendia pedidos — o "deadlock detected" do
    GET /api/data (24/12/2026). */
-const SCHEMA_VERSION = "schema_2026_12_25_tipos_lista";
+const SCHEMA_VERSION = "schema_2026_12_25_precos_comparacao";
 
 async function schemaIsCurrent() {
   try {
@@ -582,6 +583,18 @@ async function migrateReceipts(client) {
   await client.query("CREATE UNIQUE INDEX IF NOT EXISTS receipts_user_key_idx ON receipts (user_email, access_key) WHERE access_key IS NOT NULL");
   await client.query("CREATE INDEX IF NOT EXISTS receipts_user_date_idx ON receipts (user_email, issued_on)");
   await client.query("CREATE INDEX IF NOT EXISTS receipt_items_user_name_idx ON receipt_items (user_email, norm_name)");
+  /* Preços: peças informadas à mão (a nota de item pesado não diz quantas
+     eram) e junções de produtos feitas à mão (receipt-core productMatchKey). */
+  await client.query("ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS pieces INTEGER DEFAULT NULL");
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS product_links (
+      user_email TEXT NOT NULL,
+      alias_key  TEXT NOT NULL,
+      target_key TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_email, alias_key)
+    );
+  `);
 }
 
 async function runOnce(client, id, fn) {
@@ -1018,6 +1031,7 @@ export async function deleteUserData(email) {
     await client.query("DELETE FROM household_invites WHERE created_by = $1", [u]);
     await client.query("DELETE FROM receipt_items WHERE user_email = $1", [u]);
     await client.query("DELETE FROM receipts WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM product_links WHERE user_email = $1", [u]);
     await client.query("DELETE FROM pairing_codes WHERE lower(email) = $1", [u]);
     await client.query("DELETE FROM users WHERE email = $1", [u]);
     await client.query("COMMIT");
@@ -2643,19 +2657,72 @@ export async function deleteReceipt(email, id) {
   });
 }
 
-/* Linhas para o histórico de preços (agrupadas em receipt-core). `q` já vem
-   normalizado; vazio traz tudo (limitado). */
-export async function getPriceRows(email, q) {
+/* Linhas para o histórico de preços (agrupadas em receipt-core). A busca por
+   nome é feita depois de agrupar, para um produto juntado à mão não se
+   partir. `kind`: mercado/farmacia ou vazio; `since`: AAAA-MM-DD ou vazio. */
+export async function getPriceRows(email, { kind = "", since = "" } = {}) {
   const { rows } = await pool.query(
-    `SELECT ri.norm_name AS "normName", ri.name, ri.unit, ri.unit_price AS "unitPrice", r.store_name AS store, r.issued_on AS date
+    `SELECT ri.norm_name AS "normName", ri.name, ri.qty, ri.unit, ri.unit_price AS "unitPrice", ri.total, ri.pieces,
+            ri.receipt_id AS "receiptId", ri.idx, r.kind, r.store_name AS store, r.issued_on AS date
      FROM receipt_items ri
      JOIN receipts r ON r.user_email = ri.user_email AND r.id = ri.receipt_id
-     WHERE ri.user_email = $1 AND ($2 = '' OR ri.norm_name LIKE '%' || $2 || '%')
+     WHERE ri.user_email = $1 AND ($2 = '' OR r.kind = $2) AND ($3 = '' OR r.issued_on >= $3)
      ORDER BY r.issued_on DESC
-     LIMIT 3000`,
-    [normalizeEmail(email), q]
+     LIMIT 5000`,
+    [normalizeEmail(email), kind, since]
   );
   return rows;
+}
+
+export async function getProductLinks(email) {
+  const { rows } = await pool.query(
+    `SELECT alias_key AS "aliasKey", target_key AS "targetKey" FROM product_links WHERE user_email = $1`,
+    [normalizeEmail(email)]
+  );
+  return rows;
+}
+
+/* Peças de um item de nota (1 a 999, ou null para limpar). */
+export async function setReceiptItemPieces(email, receiptId, idx, pieces) {
+  const { rowCount } = await pool.query(
+    "UPDATE receipt_items SET pieces = $4 WHERE user_email = $1 AND receipt_id = $2 AND idx = $3",
+    [normalizeEmail(email), receiptId, idx, pieces]
+  );
+  if (rowCount === 0) throw new NotFoundError("Item da nota não encontrado.");
+  return { pieces };
+}
+
+/* Junta o produto `aliasKey` em `targetKey`. As duas chaves precisam sair
+   de nomes das notas da pessoa. Laço (o alvo já cai no alias) e produtos já
+   juntos são recusados. Desfazer = apagar o link do alias. */
+export async function linkProducts(email, aliasKey, targetKey) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows: names } = await client.query("SELECT DISTINCT name FROM receipt_items WHERE user_email = $1", [u]);
+    const keys = new Set(names.map((r) => productMatchKey(r.name)));
+    if (!keys.has(aliasKey) || !keys.has(targetKey)) throw new NotFoundError("Produto não encontrado.");
+    const { rows: links } = await client.query(
+      `SELECT alias_key AS "aliasKey", target_key AS "targetKey" FROM product_links WHERE user_email = $1`,
+      [u]
+    );
+    const map = linkMap(links);
+    if (resolveKey(aliasKey, map) === resolveKey(targetKey, map)) throw new ConflictError("Esses produtos já estão juntos.");
+    map.delete(aliasKey);
+    if (resolveKey(targetKey, map) === aliasKey) throw new ConflictError("Esses produtos já estão juntos.");
+    await client.query(
+      `INSERT INTO product_links (user_email, alias_key, target_key) VALUES ($1, $2, $3)
+       ON CONFLICT (user_email, alias_key) DO UPDATE SET target_key = EXCLUDED.target_key, created_at = now()`,
+      [u, aliasKey, targetKey]
+    );
+    return { aliasKey, targetKey };
+  });
+}
+
+export async function unlinkProduct(email, aliasKey) {
+  const { rowCount } = await pool.query("DELETE FROM product_links WHERE user_email = $1 AND alias_key = $2", [normalizeEmail(email), aliasKey]);
+  if (rowCount === 0) throw new NotFoundError("Esse produto não está juntado.");
+  return { aliasKey };
 }
 
 /* Inflação da cesta: todas as linhas de nota da conta (o cálculo agrupa por

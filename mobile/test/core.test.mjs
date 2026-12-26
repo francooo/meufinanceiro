@@ -621,3 +621,24 @@ test("tipos de lista: abas, nome e ícone, e a categoria sugerida ao finalizar",
   L.setListTypeRegistry([]);
   C.setCategoryRegistry(null);
 });
+
+import { receiptQty, purchaseLine, cheapestTag } from "../src/core/receipts.js";
+import { fmt as fmtBRL } from "../src/core/format.js";
+
+test("preços: quantidade, linha da compra e tag de mais barato", () => {
+  assert.equal(receiptQty(0.098, "kg"), "98 g");
+  assert.equal(receiptQty(1.5, "kg"), "1,5 kg");
+  assert.equal(receiptQty(3, "un"), "3 un");
+  assert.equal(receiptQty(0.35, "l"), "350 ml");
+  assert.equal(receiptQty(null, "un"), "");
+  assert.equal(
+    purchaseLine({ total: 7.54, qty: 0.098, unit: "kg", unitPrice: 76.94, pieces: 6, piecePrice: 1.26 }),
+    `Pago ${fmtBRL(7.54)} · 98 g a ${fmtBRL(76.94)}/kg · 6 peças (${fmtBRL(1.26)}/peça)`
+  );
+  assert.equal(purchaseLine({ total: 30.95, qty: 3, unit: "un", unitPrice: 10.32 }), `Pago ${fmtBRL(30.95)} · 3 un a ${fmtBRL(10.32)}/un`);
+  const p = { cheapest: { store: "B", unitPrice: 5, savingPct: 9.09 }, byStore: [{ store: "B", unitPrice: 5 }, { store: "A", unitPrice: 5.5 }] };
+  assert.deepEqual(cheapestTag(p, ""), { good: true, text: "Mais barato: B · −9,09%" });
+  assert.deepEqual(cheapestTag(p, "B"), { good: true, text: "Mais barato aqui" });
+  assert.deepEqual(cheapestTag(p, "A"), { good: false, text: `${fmtBRL(0.5)} mais caro que em B` });
+  assert.equal(cheapestTag({ cheapest: null }, ""), null);
+});

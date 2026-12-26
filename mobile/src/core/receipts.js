@@ -48,6 +48,42 @@ export function guessPayment(printed, methods) {
 export const pctLabel = (n) => `${n > 0 ? "+" : ""}${String(n).replace(".", ",")}%`;
 export const MAX_RECEIPT_PHOTOS = 3;
 
+/* ---------- Preços: exibição ----------
+   0,098 kg vira "98 g"; 1,5 kg fica "1,5 kg"; 3 un vira "3 un". */
+const qtyNum = (n) => String(Math.round(n * 1000) / 1000).replace(".", ",");
+export function receiptQty(qty, unit) {
+  const q = Number(qty);
+  if (!Number.isFinite(q) || q <= 0) return "";
+  if (unit === "kg" && q < 1) return `${Math.round(q * 1000)} g`;
+  if (unit === "l" && q < 1) return `${Math.round(q * 1000)} ml`;
+  return `${qtyNum(q)} ${unit === "l" ? "L" : unit || "un"}`;
+}
+
+/* Uma compra no histórico: "Pago R$ 7,54 · 98 g a R$ 76,94/kg · 6 peças
+   (R$ 1,26/peça)". Peças só existem quando a pessoa informou. */
+export function purchaseLine(h) {
+  const parts = [];
+  if (h.total != null) parts.push(`Pago ${fmt(h.total)}`);
+  const q = receiptQty(h.qty, h.unit);
+  parts.push(q ? `${q} a ${fmt(h.unitPrice)}/${h.unit === "l" ? "L" : h.unit || "un"}` : `${fmt(h.unitPrice)}/${h.unit || "un"}`);
+  if (h.pieces) parts.push(`${h.pieces} ${h.pieces === 1 ? "peça" : "peças"} (${fmt(h.piecePrice)}/peça)`);
+  return parts.join(" · ");
+}
+
+/* Tag de comparação na linha do produto. Com loja filtrada, fala dela. */
+export function cheapestTag(p, store) {
+  const c = p?.cheapest;
+  if (!c) return null;
+  if (store) {
+    if (c.store === store) return { good: true, text: "Mais barato aqui" };
+    const here = (p.byStore || []).find((s) => s.store === store);
+    if (here && here.unitPrice > c.unitPrice) return { good: false, text: `${fmt(here.unitPrice - c.unitPrice)} mais caro que em ${c.store}` };
+    return null;
+  }
+  return { good: true, text: `Mais barato: ${c.store} · −${String(c.savingPct).replace(".", ",")}%` };
+}
+
+
 /* O que impede gravar, em frases curtas (mesmas regras do servidor). */
 export function receiptProblems({ store, iso, totalN, discountN, rows }) {
   const out = [];
