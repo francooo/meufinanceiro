@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  sanitizeReceipt, extractJson, stripCpf, checkTotals, receiptProblem, receiptRows, buildPriceHistory,
+  sanitizeReceipt, extractJson, stripCpf, checkTotals, receiptProblem, receiptRows, buildPriceHistory, productMatchKey, resolveKey, linkMap, storeRanking, priceReport,
   matchListItems, normalizeProductName,
 } from "../receipt-core.js";
 
@@ -91,7 +91,7 @@ test("histórico: agrupa por produto, último preço, mín/máx e variação", (
     { normName: "arroz", name: "Arroz", unit: "un", unitPrice: "25", store: "A", date: "2026-11-15" },
   ];
   const out = buildPriceHistory(rows);
-  assert.deepEqual(out.map((p) => p.key), ["leite integral", "arroz"]);
+  assert.deepEqual(out.map((p) => p.key), ["integral leite", "arroz"]);
   const leite = out[0];
   assert.equal(leite.last.unitPrice, 5.99);
   assert.equal(leite.last.store, "B");
@@ -100,6 +100,72 @@ test("histórico: agrupa por produto, último preço, mín/máx e variação", (
   assert.equal(leite.stores, 2);
   assert.equal(leite.change, 20.04);
   assert.equal(out[1].change, null);
+});
+
+test("chave de produto: acento, conectivos, embalagem, tamanho e ordem", () => {
+  const k = productMatchKey;
+  assert.equal(k("Água Mineral Pedra Sem Gás 1,5L"), k("Agua mineral s/ gás Pedra 1500ml"));
+  assert.equal(k("Cerveja Heineken Ultimate 350ml"), k("CERVEJA HEINEKEN ULTIMATE LATA 350 ML"));
+  assert.equal(k("Arroz 5kg"), "5000g arroz");
+  assert.equal(k("Leite 1 L"), k("Leite 1000 ml"));
+  assert.equal(k("Pão de Queijo"), "pao queijo");
+  assert.notEqual(k("Leite 1 L"), k("Leite 2 L"));
+  assert.notEqual(k("Arroz Tio João 5 kg"), k("Arroz Camil 5 kg"));
+});
+
+test("junções: cadeia resolvida até o fim e sem laço infinito", () => {
+  const m = linkMap([{ aliasKey: "a", targetKey: "b" }, { aliasKey: "b", targetKey: "c" }]);
+  assert.equal(resolveKey("a", m), "c");
+  assert.equal(resolveKey("x", m), "x");
+  const loop = linkMap([{ aliasKey: "a", targetKey: "b" }, { aliasKey: "b", targetKey: "a" }]);
+  assert.ok(["a", "b"].includes(resolveKey("a", loop)));
+});
+
+const row = (o) => ({ unit: "un", qty: 1, receiptId: "r", idx: 0, ...o, total: o.total ?? o.unitPrice });
+test("histórico: valor pago, peças e a loja mais barata sem misturar kg com un", () => {
+  const rows = [
+    row({ name: "Biscoito 3 Queijos", unit: "kg", qty: "0.098", unitPrice: "76.94", total: "7.54", pieces: 6, store: "Z", date: "2026-12-24" }),
+    row({ name: "Leite integral 1 L", unitPrice: "5.5", store: "A", date: "2026-12-20" }),
+    row({ name: "Leite Integral 1L", unitPrice: "5", store: "B", date: "2026-12-10" }),
+    row({ name: "Leite integral 1 L", unitPrice: "6", store: "A", date: "2026-11-01" }),
+    row({ name: "Banana", unit: "kg", unitPrice: "6", store: "A", date: "2026-12-20" }),
+    row({ name: "Banana", unit: "un", unitPrice: "1", store: "B", date: "2026-12-01" }),
+  ];
+  const out = buildPriceHistory(rows);
+  const bisc = out.find((p) => p.name.startsWith("Biscoito"));
+  assert.equal(bisc.last.total, 7.54);
+  assert.equal(bisc.last.qty, 0.098);
+  assert.equal(bisc.last.piecePrice, 1.26);
+  const leite = out.find((p) => p.name.startsWith("Leite"));
+  assert.equal(leite.count, 3);
+  assert.deepEqual(leite.byStore.map((s) => [s.store, s.unitPrice]), [["B", 5], ["A", 5.5]], "último preço de cada loja");
+  assert.deepEqual(leite.cheapest, { store: "B", unitPrice: 5, savingPct: 9.09 });
+  const banana = out.find((p) => p.name === "Banana");
+  assert.equal(banana.cheapest, null, "kg e un não se comparam");
+  assert.equal(banana.byStore.length, 1);
+  assert.deepEqual(storeRanking(out), [{ store: "B", wins: 1, common: 1 }, { store: "A", wins: 0, common: 1 }]);
+});
+
+test("histórico: junção à mão e o relatório com filtros", () => {
+  const rows = [
+    row({ name: "Arroz Tio João 5 kg", unitPrice: "30", store: "A", date: "2026-12-20" }),
+    row({ name: "Arroz Camil 5 kg", unitPrice: "25", store: "B", date: "2026-12-10" }),
+    row({ name: "Feijão", unitPrice: "8", store: "B", date: "2026-12-10" }),
+  ];
+  const tio = productMatchKey("Arroz Tio João 5 kg");
+  const camil = productMatchKey("Arroz Camil 5 kg");
+  const links = [{ aliasKey: camil, targetKey: tio }];
+  const all = priceReport(rows, links);
+  assert.equal(all.products.length, 2);
+  const arroz = all.products.find((p) => p.key === tio);
+  assert.equal(arroz.cheapest.store, "B");
+  assert.deepEqual(arroz.aliases, [{ key: camil, name: "Arroz Camil 5 kg" }]);
+  assert.deepEqual(all.stores, [{ name: "B", count: 2 }, { name: "A", count: 1 }]);
+  assert.deepEqual(priceReport(rows, links, { store: "A" }).products.map((p) => p.key), [tio], "a loja filtra, a comparação continua");
+  assert.equal(priceReport(rows, links, { store: "A" }).products[0].cheapest.store, "B");
+  assert.deepEqual(priceReport(rows, links, { compared: true }).products.map((p) => p.key), [tio]);
+  assert.deepEqual(priceReport(rows, links, { q: "camil" }).products.map((p) => p.key), [tio], "a busca acha pelo nome juntado");
+  assert.equal(priceReport(rows, []).products.length, 3);
 });
 
 test("itens da lista que aparecem na nota", () => {

@@ -223,36 +223,160 @@ export function receiptRows(b) {
 
 /* ---------- histórico de preços ---------- */
 
-/* Linhas de receipt_items (com loja e data) → produtos com o último preço,
-   mínimo, máximo e a série por data. Mais recentes primeiro. */
-export function buildPriceHistory(rows) {
+/* Chave automática de "mesmo produto": cada loja escreve o nome de um jeito.
+   Sem acento e caixa, sem conectivos nem palavras de embalagem (lata, pet,
+   pacote), com o tamanho normalizado (1,5 L e
+   1500 ml viram 1500ml; 1 kg vira 1000g) e com as palavras em ordem
+   alfabética. "Água Mineral Pedra Sem Gás 1,5L" e "Agua mineral s/ gás Pedra
+   1500ml" chegam à mesma chave. O que ela não pega, a pessoa junta à mão
+   (product_links). */
+const KEY_STOP = new Set(["de", "da", "do", "das", "dos", "e", "lata", "lt", "ln", "garrafa", "gf", "pet", "un", "und", "pct", "pacote", "cx", "caixa"]);
+const KEY_ABBR = { s: "sem", c: "com", min: "mineral", integ: "integral", trad: "tradicional" };
+const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(kg|g|gr|mg|ml|l|lt|litros?)(?![a-z])/g;
+export function productMatchKey(name) {
+  const base = String(name ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(SIZE_RE, (_, n, u) => {
+      const v = Number(n.replace(",", "."));
+      if (!Number.isFinite(v)) return " ";
+      if (u === "kg") return ` sz${Math.round(v * 1000)}g `;
+      if (u === "g" || u === "gr") return ` sz${Math.round(v)}g `;
+      if (u === "mg") return ` sz${Math.round(v)}mg `;
+      if (u === "ml") return ` sz${Math.round(v)}ml `;
+      return ` sz${Math.round(v * 1000)}ml `;
+    });
+  const words = normalizeProductName(base)
+    .split(" ")
+    .filter(Boolean)
+    .map((w) => (w.startsWith("sz") && /^sz\d/.test(w) ? w.slice(2) : KEY_ABBR[w] || w))
+    .filter((w) => !KEY_STOP.has(w));
+  return [...new Set(words)].sort().join(" ").slice(0, 200);
+}
+
+/* Junções feitas à mão: alias → alvo. Pode haver cadeia (A → B e depois B →
+   C): desfazer A → B devolve A com tudo que já estava juntado nele. O laço é
+   barrado ao gravar; o limite de saltos é só uma proteção. */
+export function linkMap(links) {
+  const m = new Map();
+  for (const l of links || []) if (l?.aliasKey && l?.targetKey) m.set(l.aliasKey, l.targetKey);
+  return m;
+}
+export function resolveKey(key, map) {
+  let k = key;
+  for (let i = 0; i < 20 && map?.has(k); i++) k = map.get(k);
+  return k;
+}
+
+const num = (v) => (v == null || v === "" ? null : Number(v));
+
+/* Linhas de receipt_items (com loja e data) → produtos. Cada compra traz o
+   valor pago (total da linha), a quantidade e a unidade da nota e, quando a
+   pessoa informou, as peças e o preço por peça. Cada produto traz o último
+   preço em cada loja (só com a unidade da compra mais recente, para não
+   comparar kg com un) e a loja mais barata. Mais recentes primeiro. */
+export function buildPriceHistory(rows, links) {
+  const map = linkMap(links);
   const byProduct = new Map();
   for (const r of rows || []) {
-    const key = r.normName;
-    if (!key) continue;
-    if (!byProduct.has(key)) byProduct.set(key, { key, name: r.name, unit: r.unit, points: [] });
-    byProduct.get(key).points.push({ date: r.date, store: r.store, unitPrice: Number(r.unitPrice), unit: r.unit });
+    const raw = r.name ? productMatchKey(r.name) : r.normName;
+    if (!raw) continue;
+    const key = resolveKey(raw, map);
+    if (!byProduct.has(key)) byProduct.set(key, { key, points: [], rawNames: new Map() });
+    const p = byProduct.get(key);
+    if (!p.rawNames.has(raw)) p.rawNames.set(raw, r.name);
+    const total = num(r.total);
+    const pieces = num(r.pieces);
+    p.points.push({
+      date: r.date,
+      store: r.store,
+      kind: r.kind || "mercado",
+      name: r.name,
+      unitPrice: Number(r.unitPrice),
+      unit: r.unit,
+      qty: num(r.qty),
+      total,
+      pieces,
+      piecePrice: pieces && total != null ? round2(total / pieces) : null,
+      receiptId: r.receiptId ?? null,
+      idx: r.idx == null ? null : Number(r.idx),
+      normName: r.normName || normalizeProductName(r.name),
+    });
+  }
+  /* Alias direto de cada produto, para o "Separar". */
+  const directAliases = new Map();
+  for (const [alias, target] of map) {
+    if (!directAliases.has(target)) directAliases.set(target, []);
+    directAliases.get(target).push(alias);
   }
   const out = [];
   for (const p of byProduct.values()) {
     p.points.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    const prices = p.points.map((x) => x.unitPrice);
     const last = p.points[0];
     const first = p.points[p.points.length - 1];
+    const prices = p.points.map((x) => x.unitPrice);
+    const latestByStore = new Map();
+    for (const pt of p.points) if (pt.unit === last.unit && !latestByStore.has(pt.store)) latestByStore.set(pt.store, pt);
+    const byStore = [...latestByStore.values()]
+      .map((pt) => ({ store: pt.store, unitPrice: pt.unitPrice, date: pt.date }))
+      .sort((a, b) => a.unitPrice - b.unitPrice || a.store.localeCompare(b.store));
+    let cheapest = null;
+    if (byStore.length >= 2) {
+      const lo = byStore[0].unitPrice;
+      const hi = byStore[byStore.length - 1].unitPrice;
+      if (hi > lo && hi > 0) cheapest = { store: byStore[0].store, unitPrice: lo, savingPct: round2(((hi - lo) / hi) * 100) };
+    }
+    const aliases = (directAliases.get(p.key) || []).map((k) => ({ key: k, name: p.rawNames.get(k) || k }));
     out.push({
       key: p.key,
-      name: p.name,
+      name: last.name,
       unit: last.unit,
       last,
       min: Math.min(...prices),
       max: Math.max(...prices),
       count: p.points.length,
-      stores: [...new Set(p.points.map((x) => x.store))].length,
+      stores: latestByStore.size,
+      storeNames: [...new Set(p.points.map((x) => x.store))],
+      byStore,
+      cheapest,
+      aliases,
       change: p.points.length > 1 && first.unitPrice > 0 ? round2(((last.unitPrice - first.unitPrice) / first.unitPrice) * 100) : null,
       history: p.points,
     });
   }
   return out.sort((a, b) => (a.last.date < b.last.date ? 1 : a.last.date > b.last.date ? -1 : a.name.localeCompare(b.name)));
+}
+
+/* Para cada loja: em quantos produtos comprados em 2+ lojas ela foi a mais
+   barata. Lojas sem vitória também entram (0 de N). */
+export function storeRanking(products) {
+  const by = new Map();
+  for (const p of products || []) {
+    if (!p.byStore || p.byStore.length < 2) continue;
+    for (const s of p.byStore) {
+      if (!by.has(s.store)) by.set(s.store, { store: s.store, wins: 0, common: 0 });
+      const r = by.get(s.store);
+      r.common += 1;
+      if (p.cheapest && p.cheapest.store === s.store) r.wins += 1;
+    }
+  }
+  return [...by.values()].sort((a, b) => b.wins - a.wins || b.common - a.common || a.store.localeCompare(b.store));
+}
+
+/* Tela de preços: produtos filtrados, as lojas para os chips (com quantos
+   produtos cada uma tem) e o ranking. Loja e "só com comparação" filtram a
+   lista, mas a comparação sempre usa todas as lojas. */
+export function priceReport(rows, links, { q = "", store = "", compared = false } = {}) {
+  let products = buildPriceHistory(rows, links);
+  if (q) products = products.filter((p) => p.history.some((h) => h.normName.includes(q)));
+  const storeCount = new Map();
+  for (const p of products) for (const s of p.storeNames) storeCount.set(s, (storeCount.get(s) || 0) + 1);
+  const stores = [...storeCount].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const ranking = storeRanking(products);
+  if (store) products = products.filter((p) => p.storeNames.includes(store));
+  if (compared) products = products.filter((p) => p.cheapest);
+  return { products, stores, ranking };
 }
 
 /* Itens pendentes da lista que aparecem na nota: todas as palavras do item da
@@ -276,16 +400,20 @@ export function matchListItems(receiptItems, listItems) {
    mês anterior entra com o peso do que foi gasto nele no mês. A variação do
    mês é a média ponderada de (preço médio do mês ÷ último preço médio antes).
    Produto comprado pela primeira vez não entra: não há com o que comparar.
-   `rows`: { normName, name, unitPrice, total, date }. */
-export function basketInflation(rows) {
+   `rows`: { normName, name, unitPrice, total, date }. O produto é reconhecido
+   pela mesma chave do histórico (com as junções feitas à mão). */
+export function basketInflation(rows, links) {
+  const map = linkMap(links);
   const byMonth = new Map(); // month -> Map(normName -> {spend, qtyWeighted, priceSum, n, name})
   for (const r of rows || []) {
-    if (!r.normName || !r.date) continue;
+    const raw = r.name ? productMatchKey(r.name) : r.normName;
+    if (!raw || !r.date) continue;
+    const key = resolveKey(raw, map);
     const m = String(r.date).slice(0, 7);
     if (!byMonth.has(m)) byMonth.set(m, new Map());
     const prods = byMonth.get(m);
-    if (!prods.has(r.normName)) prods.set(r.normName, { name: r.name, spend: 0, priceSum: 0, n: 0 });
-    const p = prods.get(r.normName);
+    if (!prods.has(key)) prods.set(key, { name: r.name, spend: 0, priceSum: 0, n: 0 });
+    const p = prods.get(key);
     p.spend += Number(r.total) || 0;
     p.priceSum += Number(r.unitPrice) || 0;
     p.n += 1;

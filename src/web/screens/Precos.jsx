@@ -1,18 +1,175 @@
-/* Mercado › Preços (fase 4): histórico por produto e loja, montado com os
-   itens das notas fiscais salvas. Último preço, mais barato, mais caro e a
-   variação desde a primeira compra registrada. */
-import { useEffect, useState } from "react";
-import { ChevronDown, TrendingDown, TrendingUp, Tags } from "lucide-react";
-import { EmptyState, IconBubble, PageHeader, Panel, PanelTitle } from "../ui/core.jsx";
+/* Mercado › Preços: histórico por produto e loja, montado com os itens das
+   notas fiscais salvas. Cada compra mostra o valor pago, a quantidade da nota
+   e, nos itens pesados, as peças que a pessoa informar. Filtros por tipo,
+   período e loja; a tag diz onde o produto está mais barato, e produtos com
+   nomes diferentes podem ser juntados à mão (regras em server/receipt-core). */
+import { useCallback, useEffect, useState } from "react";
+import { ChevronDown, Link2, Store, TrendingDown, TrendingUp, Tags, Trophy, Unlink } from "lucide-react";
+import { EmptyState, IconBubble, PageHeader, Panel, PanelTitle, SelectMenu, Switch, Toast } from "../ui/core.jsx";
 import { fmt, formatDateBR, monthLabel } from "../lib/format.js";
-import { receiptsApi } from "../lib/receipts.js";
+import { cheapestTag, purchaseLine, receiptsApi } from "../lib/receipts.js";
 import { SearchField } from "./shared.jsx";
+
+const KINDS = [
+  { value: "", label: "Mercado e farmácia" },
+  { value: "mercado", label: "Só mercado" },
+  { value: "farmacia", label: "Só farmácia" },
+];
+const PERIODS = [
+  { value: "30d", label: "Últimos 30 dias" },
+  { value: "90d", label: "Últimos 3 meses" },
+  { value: "365d", label: "Últimos 12 meses" },
+  { value: "all", label: "Todo o período" },
+];
+
+/* Uma compra: data, loja, preço e "Pago R$ 7,54 · 98 g a R$ 76,94/kg · 6
+   peças (R$ 1,26/peça)". Item pesado aceita informar as peças. */
+function PurchaseRow({ h, cheapest, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(h.pieces ? String(h.pieces) : "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const weighed = h.unit !== "un" && h.unit !== "pct";
+  const canEdit = h.receiptId != null && h.idx != null;
+
+  async function save(pieces) {
+    setSaving(true);
+    setError("");
+    try {
+      await receiptsApi.setPieces(h.receiptId, h.idx, pieces);
+      setEditing(false);
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  function submit(e) {
+    e.preventDefault();
+    const t = value.trim();
+    if (!t) return save(null);
+    const n = Number(t);
+    if (!Number.isInteger(n) || n < 1 || n > 999) return setError("Peças: um número inteiro de 1 a 999.");
+    save(n);
+  }
+
+  return (
+    <div className="py-2 border-t border-line first:border-t-0">
+      <div className="flex items-center gap-3 text-[14px]">
+        <span className="w-24 shrink-0 whitespace-nowrap text-muted tabular-nums">{formatDateBR(h.date)}</span>
+        <span className="flex-1 min-w-0 truncate text-ink">{h.store}</span>
+        <span className={"tabular-nums " + (cheapest ? "text-positive font-semibold" : "text-ink")}>{fmt(h.unitPrice)}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-0.5">
+        <span className="text-[13px] text-muted tabular-nums">{purchaseLine(h)}</span>
+        {canEdit && weighed && !editing && (
+          <button type="button" onClick={() => setEditing(true)} className="text-[13px] font-medium text-positive hover:underline">
+            {h.pieces ? "Alterar peças" : "Informar peças"}
+          </button>
+        )}
+      </div>
+      {editing && (
+        <form onSubmit={submit} className="flex items-center gap-2 mt-1.5">
+          <input
+            value={value}
+            onChange={(e) => setValue(e.target.value.replace(/\D/g, "").slice(0, 3))}
+            inputMode="numeric"
+            placeholder="Peças"
+            aria-label="Quantidade de peças"
+            autoFocus
+            className="h-9 w-24 rounded-lg border border-line bg-surface px-3 text-[14px] text-ink"
+          />
+          <button type="submit" disabled={saving} className="h-9 px-3 rounded-lg bg-tint-green text-positive text-[13px] font-semibold disabled:opacity-50">
+            {saving ? "Salvando…" : "Salvar"}
+          </button>
+          <button type="button" onClick={() => { setEditing(false); setError(""); }} className="h-9 px-2 text-[13px] text-muted">
+            Cancelar
+          </button>
+        </form>
+      )}
+      {error && <p className="text-[13px] text-coral mt-1">{error}</p>}
+    </div>
+  );
+}
+
+function ProductRow({ p, products, open, store, onToggle, onPieces, onJoin, onUnlink }) {
+  const up = p.change != null && p.change > 0;
+  const down = p.change != null && p.change < 0;
+  const tag = cheapestTag(p, store);
+  const others = products.filter((x) => x.key !== p.key).map((x) => ({ value: x.key, label: x.name })).sort((a, b) => a.label.localeCompare(b.label));
+  return (
+    <div className="border-t border-line first:border-t-0">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="w-full flex items-center gap-3 sm:gap-4 py-3.5 text-left">
+        <IconBubble icon={up ? TrendingUp : down ? TrendingDown : Tags} tone={up ? "coral" : "green"} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[15px] sm:text-[16px] text-ink truncate">{p.name}</p>
+          <p className="text-[13px] text-muted truncate">
+            Último: {p.last.store} em {formatDateBR(p.last.date)} · {p.count} {p.count === 1 ? "compra" : "compras"}
+            {p.last.total != null ? ` · pago ${fmt(p.last.total)}` : ""}
+          </p>
+          {tag && (
+            <span className={"inline-block mt-1 rounded-full px-2.5 py-0.5 text-[12px] font-medium tabular-nums " + (tag.good ? "bg-tint-green text-positive" : "bg-tint-coral text-coral")}>
+              {tag.text}
+            </span>
+          )}
+        </div>
+        <div className="text-right">
+          <p className="font-display text-[17px] tabular-nums text-ink">{fmt(p.last.unitPrice)}<span className="text-[12px] text-muted"> /{p.unit}</span></p>
+          {p.change != null && <p className={"text-[13px] tabular-nums " + pctTone(p.change)}>{pct(p.change)}</p>}
+        </div>
+        <ChevronDown size={18} className={"text-muted transition-transform " + (open ? "" : "-rotate-90")} />
+      </button>
+      {open && (
+        <div className="mb-3 ml-0 sm:ml-14 space-y-2">
+          {p.byStore.length >= 2 && (
+            <div className="rounded-xl bg-surface-2 px-4 py-2">
+              <p className="text-[13px] font-semibold text-muted mb-1">Por mercado (último preço por {p.unit})</p>
+              {p.byStore.map((s, k) => (
+                <div key={s.store} className={"flex items-center gap-3 py-0.5 text-[14px] " + (k === 0 ? "text-positive font-semibold" : "text-ink")}>
+                  <span className="flex-1 min-w-0 truncate">{s.store}</span>
+                  <span className="text-[13px] font-normal text-muted tabular-nums">{formatDateBR(s.date)}</span>
+                  <span className="tabular-nums">{fmt(s.unitPrice)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="rounded-xl bg-surface-2 px-4 py-1">
+            {p.history.map((h, k) => (
+              <PurchaseRow key={`${h.receiptId}-${h.idx}-${k}`} h={h} cheapest={h.unitPrice === p.min && p.count > 1} onSaved={onPieces} />
+            ))}
+          </div>
+          {p.aliases.map((a) => (
+            <div key={a.key} className="flex items-center gap-2 px-1 text-[13px] text-muted">
+              <Link2 size={14} />
+              <span className="flex-1 min-w-0 truncate">Juntado com “{a.name}”</span>
+              <button type="button" onClick={() => onUnlink(a.key)} className="inline-flex items-center gap-1 font-medium text-coral hover:underline">
+                <Unlink size={14} /> Separar
+              </button>
+            </div>
+          ))}
+          {others.length > 0 && (
+            <SelectMenu icon={Link2} label="Juntar com outro produto" value={null} options={others} onChange={(key) => onJoin(p, products.find((x) => x.key === key))} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Precos() {
   const [q, setQ] = useState("");
-  const [products, setProducts] = useState(null);
+  const [kind, setKind] = useState("");
+  const [period, setPeriod] = useState("all");
+  const [store, setStore] = useState("");
+  const [compared, setCompared] = useState(false);
+  const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [toast, setToast] = useState(null);
+  const [actionError, setActionError] = useState("");
+  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
   /* Busca no servidor com uma pequena espera: não faz uma chamada por tecla. */
   useEffect(() => {
@@ -20,12 +177,12 @@ export default function Precos() {
     const t = setTimeout(async () => {
       setError("");
       try {
-        const list = await receiptsApi.prices(q.trim());
-        if (alive) setProducts(list);
+        const out = await receiptsApi.prices({ q, kind, period, store, compared });
+        if (alive) setData(out);
       } catch (err) {
         if (alive) {
           setError(err.message);
-          setProducts([]);
+          setData({ products: [], stores: [], ranking: [] });
         }
       }
     }, 300);
@@ -33,67 +190,113 @@ export default function Precos() {
       alive = false;
       clearTimeout(t);
     };
-  }, [q]);
+  }, [q, kind, period, store, compared, reloadKey]);
+
+  useEffect(() => {
+    if (store && data?.stores && !data.stores.some((s) => s.name === store)) setStore("");
+  }, [data, store]);
+
+  /* O aviso com "Desfazer" some sozinho depois de alguns segundos. */
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 7000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const products = data?.products || [];
+  const ranking = (data?.ranking || []).filter((r) => r.common > 0);
+  const filtered = Boolean(q || kind || period !== "all" || store || compared);
+
+  async function join(product, target) {
+    setActionError("");
+    try {
+      await receiptsApi.linkProducts(product.key, target.key);
+      setOpen(target.key);
+      setToast({ message: `“${product.name}” juntado com “${target.name}”`, undo: () => receiptsApi.unlinkProduct(product.key) });
+      reload();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
+  async function unlink(aliasKey) {
+    setActionError("");
+    try {
+      await receiptsApi.unlinkProduct(aliasKey);
+      reload();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
+  async function undoToast() {
+    const t = toast;
+    setToast(null);
+    try {
+      await t.undo();
+      reload();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
 
   return (
     <div>
       <PageHeader title="Preços" subtitle="Quanto você pagou em cada produto, por loja, ao longo do tempo" />
-      <InflationPanel />
-      <SearchField value={q} onChange={setQ} placeholder="Buscar produto (ex.: leite, arroz)" className="mb-4" />
+      <InflationPanel key={reloadKey} />
+      <SearchField value={q} onChange={setQ} placeholder="Buscar produto (ex.: leite, arroz)" className="mb-3" />
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <SelectMenu label="Mercado e farmácia" value={kind} options={KINDS} onChange={setKind} active={Boolean(kind)} />
+        <SelectMenu label="Todo o período" value={period} options={PERIODS} onChange={setPeriod} active={period !== "all"} />
+        <SelectMenu
+          icon={Store}
+          label="Todas as lojas"
+          value={store}
+          options={[{ value: "", label: "Todas as lojas" }, ...(data?.stores || []).map((s) => ({ value: s.name, label: `${s.name} (${s.count})` }))]}
+          onChange={setStore}
+          active={Boolean(store)}
+        />
+        <span className="ml-1"><Switch checked={compared} onChange={setCompared} label="Só com comparação" /></span>
+      </div>
+      {actionError && <p className="mb-3 text-[14px] text-coral">{actionError}</p>}
+      {ranking.length >= 2 && ranking[0].wins > 0 && (
+        <Panel className="mb-4">
+          <p className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+            <Trophy size={18} className="text-gold" />
+            {ranking[0].store} foi mais barato em {ranking[0].wins} de {ranking[0].common} {ranking[0].common === 1 ? "produto" : "produtos"} em comum
+          </p>
+          {ranking.slice(1, 4).map((r) => (
+            <p key={r.store} className="text-[13px] text-muted mt-1 truncate">{r.store}: mais barato em {r.wins} de {r.common}</p>
+          ))}
+        </Panel>
+      )}
       <Panel>
         <PanelTitle>Produtos</PanelTitle>
-        {products === null ? (
+        {data === null ? (
           <p className="py-4 text-[15px] text-muted">Carregando…</p>
         ) : error ? (
           <p className="py-4 text-[15px] text-coral">{error}</p>
         ) : products.length === 0 ? (
           <EmptyState
             icon={Tags}
-            title={q ? "Nenhum produto com esse nome" : "Ainda não há preços"}
-            text="O histórico é montado com as notas fiscais que você salva em Notas fiscais."
+            title={filtered ? "Nenhum produto com esses filtros" : "Ainda não há preços"}
+            text={compared ? "A comparação aparece quando o mesmo produto foi comprado em mais de uma loja. Você pode juntar produtos com nomes diferentes." : "O histórico é montado com as notas fiscais que você salva em Notas fiscais."}
           />
         ) : (
-          products.map((p) => {
-            const up = p.change != null && p.change > 0;
-            const down = p.change != null && p.change < 0;
-            return (
-              <div key={p.key} className="border-t border-line first:border-t-0">
-                <button type="button" onClick={() => setOpen(open === p.key ? null : p.key)} aria-expanded={open === p.key} className="w-full flex items-center gap-3 sm:gap-4 py-3.5 text-left">
-                  <IconBubble icon={up ? TrendingUp : down ? TrendingDown : Tags} tone={up ? "coral" : "green"} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[15px] sm:text-[16px] text-ink truncate">{p.name}</p>
-                    <p className="text-[13px] text-muted truncate">
-                      Último: {p.last.store} em {formatDateBR(p.last.date)} · {p.count} {p.count === 1 ? "compra" : "compras"}
-                      {p.stores > 1 ? ` em ${p.stores} lojas` : ""}
-                      {p.count > 1 ? ` · de ${fmt(p.min)} a ${fmt(p.max)}` : ""}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-display text-[17px] tabular-nums text-ink">{fmt(p.last.unitPrice)}<span className="text-[12px] text-muted"> /{p.unit}</span></p>
-                    {p.change != null && (
-                      <p className={"text-[13px] tabular-nums " + (up ? "text-coral" : down ? "text-positive" : "text-muted")}>
-                        {p.change > 0 ? "+" : ""}{String(p.change).replace(".", ",")}%
-                      </p>
-                    )}
-                  </div>
-                  <ChevronDown size={18} className={"text-muted transition-transform " + (open === p.key ? "" : "-rotate-90")} />
-                </button>
-                {open === p.key && (
-                  <div className="mb-3 ml-14 rounded-xl bg-surface-2 px-4 py-2">
-                    {p.history.map((h, i) => (
-                      <div key={i} className="flex items-center gap-3 py-1.5 text-[14px]">
-                        <span className="w-24 text-muted tabular-nums">{formatDateBR(h.date)}</span>
-                        <span className="flex-1 min-w-0 truncate text-ink">{h.store}</span>
-                        <span className={"tabular-nums " + (h.unitPrice === p.min && p.count > 1 ? "text-positive font-semibold" : "text-ink")}>{fmt(h.unitPrice)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })
+          products.map((p) => (
+            <ProductRow
+              key={p.key}
+              p={p}
+              products={products}
+              open={open === p.key}
+              store={store}
+              onToggle={() => setOpen(open === p.key ? null : p.key)}
+              onPieces={reload}
+              onJoin={join}
+              onUnlink={unlink}
+            />
+          ))
         )}
       </Panel>
+      {toast && <Toast message={toast.message} actionLabel="Desfazer" onAction={undoToast} onClose={() => setToast(null)} />}
     </div>
   );
 }

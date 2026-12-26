@@ -5,6 +5,17 @@ import { writeCache } from "./cache";
 /* Toda leitura que volta do servidor com sucesso vira o novo cache da chave.
    O snapshot do mes junta dois endpoints (/api/data + fechamentos), entao quem
    grava esse e o HomeScreen, que tem os dois. */
+/* Filtros da tela de Preços → query string (só os preenchidos). */
+const priceQuery = ({ q, kind, period, store, compared } = {}) => {
+  const p = new URLSearchParams();
+  if (q && q.trim()) p.set("q", q.trim());
+  if (kind) p.set("kind", kind);
+  if (period && period !== "all") p.set("period", period);
+  if (store) p.set("store", store);
+  if (compared) p.set("compared", "1");
+  return p.toString();
+};
+
 const keep = (key) => (data) => {
   writeCache(key, data);
   return data;
@@ -203,7 +214,11 @@ export const store = {
   saveReceipt: (body) => request("/api/receipts", { method: "POST", body }),
   listReceipts: async (month) => (await request(`/api/receipts?month=${encodeURIComponent(month)}`)).receipts || [],
   deleteReceipt: (id) => request(`/api/receipts/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  prices: async (q) => (await request(`/api/prices?q=${encodeURIComponent(q || "")}`)).products || [],
+  /* { products, stores, ranking }. Filtros: q, kind, period, store, compared. */
+  prices: (f = {}) => request(`/api/prices?${priceQuery(f)}`),
+  setPieces: (receiptId, idx, pieces) => request(`/api/receipts/${encodeURIComponent(receiptId)}/items/${idx}`, { method: "PATCH", body: { pieces } }),
+  linkProducts: (aliasKey, targetKey) => request("/api/prices/links", { method: "POST", body: { aliasKey, targetKey } }),
+  unlinkProduct: (aliasKey) => request(`/api/prices/links/${encodeURIComponent(aliasKey)}`, { method: "DELETE" }),
   inflation: () => request("/api/prices/inflation"),
   receiptsSummary: (month) => request(`/api/receipts/summary?month=${encodeURIComponent(month)}`),
   readTag: async (uri) => {
