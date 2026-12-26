@@ -642,3 +642,21 @@ test("preços: quantidade, linha da compra e tag de mais barato", () => {
   assert.deepEqual(cheapestTag(p, "A"), { good: false, text: `${fmtBRL(0.5)} mais caro que em B` });
   assert.equal(cheapestTag({ cheapest: null }, ""), null);
 });
+
+test("categoria da nota e do Finalizar compra: Mercado em Alimentação, pelo id", () => {
+  setCategoryRegistry(null);
+  assert.equal(checkoutCategoryFor("mercado"), "Alimentação");
+  const base = [
+    { id: "default-casa", scope: "expense", name: "Casa / Utilidades", archived: false },
+    { id: "default-saude", scope: "expense", name: "Saúde", archived: false },
+  ];
+  try {
+    setCategoryRegistry([...base, { id: "default-alimentacao", scope: "expense", name: "Comida", archived: false }]);
+    assert.equal(checkoutCategoryFor("mercado"), "Comida", "renomeada segue o id");
+    assert.equal(checkoutCategoryFor("farmacia"), "Saúde");
+    setCategoryRegistry([...base, { id: "default-alimentacao", scope: "expense", name: "Alimentação", archived: true }]);
+    assert.equal(checkoutCategoryFor("mercado"), "Casa / Utilidades", "arquivada cai em Casa");
+  } finally {
+    setCategoryRegistry(null);
+  }
+});

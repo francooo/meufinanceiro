@@ -13,6 +13,7 @@ export const CATS = [
   { name: "Cartões / Financeiro", color: "#D6493B", icon: "CreditCard" },
   { name: "Assinaturas / Serviços", color: "#B5892E", icon: "Repeat" },
   { name: "Lazer / Hobbies", color: "#E64980", icon: "Gamepad2" },
+  { name: "Alimentação", color: "#0B7285", icon: "ShoppingCart" },
 ];
 
 export const FALLBACK = { color: "#64748B", icon: "Tag" };
@@ -70,11 +71,13 @@ export const isCardsCategory = (n) => {
   return n === (r ? r.name : CARTOES_CATEGORY);
 };
 
-/* Categoria sugerida para o gasto do "Finalizar compra" e da nota fiscal. A
-   padrao e seguida pelo id (continua valendo se a pessoa a renomeou); se foi
-   arquivada, vai a primeira ativa. A pessoa pode trocar na folha. */
-const CHECKOUT_DEFAULT_ID = { mercado: "default-casa", farmacia: "default-saude" };
-const CHECKOUT_FIXED = { mercado: "Casa / Utilidades", farmacia: "Saúde" };
+/* Categoria sugerida para o gasto do "Finalizar compra" e da nota fiscal.
+   Espelho de server/categories-core.js (CHECKOUT_CATEGORY_IDS): a padrao e
+   seguida pelo id (continua valendo se a pessoa a renomeou). Mercado vai para
+   Alimentacao; arquivada, para Casa / Utilidades; sem nenhuma, a primeira
+   ativa. A pessoa pode trocar na folha. */
+const CHECKOUT_DEFAULT_IDS = { mercado: ["default-alimentacao", "default-casa"], farmacia: ["default-saude"] };
+const CHECKOUT_FIXED = { mercado: "Alimentação", farmacia: "Saúde" };
 export const checkoutCategoryFor = (kind) => {
   /* Tipo cadastrado: a categoria que a pessoa escolheu para ele, se ativa. */
   if (!CHECKOUT_FIXED[kind]) {
@@ -84,8 +87,11 @@ export const checkoutCategoryFor = (kind) => {
   }
   const k = CHECKOUT_FIXED[kind] ? kind : "mercado";
   if (!REGISTRY) return CHECKOUT_FIXED[k];
-  const r = REGISTRY.find((c) => c.id === CHECKOUT_DEFAULT_ID[k] && !c.archived);
-  return r ? r.name : categoryOptions("expense")[0]?.name || CHECKOUT_FIXED[k];
+  for (const id of CHECKOUT_DEFAULT_IDS[k]) {
+    const r = REGISTRY.find((c) => c.id === id && !c.archived);
+    if (r) return r.name;
+  }
+  return categoryOptions("expense")[0]?.name || CHECKOUT_FIXED[k];
 };
 
 /* Cores e icones oferecidos no cadastro. Espelho de server/categories-core.js. */

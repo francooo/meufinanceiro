@@ -68,7 +68,8 @@ test("categorias: padrão, importa as usadas, cria, renomeia nos gastos, arquiva
 
   let r = await reg();
   const names = (scope) => r.registry.filter((c) => c.scope === scope && !c.archived).map((c) => c.name);
-  assert.equal(names("expense").length, 11);
+  assert.equal(names("expense").length, 12);
+  assert.ok(names("expense").includes("Alimentação"));
   assert.ok(names("expense").includes("Pet"));
   assert.ok(names("debt").includes("Crediário"));
   assert.equal(r.registry.find((c) => c.id === "default-cartoes").role, "cards");
@@ -111,4 +112,56 @@ test("categorias: padrão, importa as usadas, cria, renomeia nos gastos, arquiva
   await db.deleteUserData(A);
   const { rows } = await db.pool.query("SELECT 1 FROM categories WHERE user_email = $1", [A]);
   assert.equal(rows.length, 0);
+});
+
+/* Valor diferente em cada nota: a mesma loja, data e total seria nota repetida. */
+const nota = (id, kind = "mercado") => {
+  const v = 10 + Number(id.slice(1));
+  return {
+    id, store: { name: "Mercado X" }, date: "2025-03-14", kind, total: v, discount: 0,
+    items: [{ name: "Arroz", qty: 1, unit: "un", unitPrice: v, total: v }],
+    createExpense: true, expenseId: "g-" + id,
+  };
+};
+const lastCategory = async (id) => (await db.getData(A, MONTH)).expenses.find((e) => e.id === "g-" + id).category;
+
+test("Alimentação: a criada pela pessoa vira a padrão, sem duplicar, e o tipo de lista segue apontando", async () => {
+  await db.pool.query(
+    "INSERT INTO categories (user_email, id, scope, name, color, icon) VALUES ($1, 'minha-alim', 'expense', 'alimentação', '#2F9E44', 'Utensils')",
+    [A]
+  );
+  await db.pool.query(
+    "INSERT INTO list_types (user_email, id, name, color, icon, category_id) VALUES ($1, 't-feira', 'Feira', '#2F9E44', 'Leaf', 'minha-alim')",
+    [A]
+  );
+  const r = await reg();
+  const alim = r.registry.filter((c) => c.scope === "expense" && c.name.toLowerCase() === "alimentação");
+  assert.equal(alim.length, 1);
+  assert.equal(alim[0].id, "default-alimentacao");
+  assert.equal(alim[0].name, "alimentação", "nome, cor e ícone da pessoa ficam");
+  assert.equal(alim[0].icon, "Utensils");
+  const { rows } = await db.pool.query("SELECT category_id FROM list_types WHERE user_email = $1 AND id = 't-feira'", [A]);
+  assert.equal(rows[0].category_id, "default-alimentacao");
+  assert.equal((await reg()).registry.length, r.registry.length, "repetir não duplica");
+  // B não é afetado e recebe a padrão
+  assert.ok((await reg(B)).registry.some((c) => c.id === "default-alimentacao" && c.name === "Alimentação"));
+});
+
+test("nota sem categoria escolhida: mercado em Alimentação (pelo id), farmácia em Saúde, arquivada cai em Casa", async () => {
+  await reg();
+  assert.equal((await post("/api/receipts", nota("n1"))).status, 201);
+  assert.equal(await lastCategory("n1"), "Alimentação");
+  assert.equal((await post("/api/receipts", nota("n2", "farmacia"))).status, 201);
+  assert.equal(await lastCategory("n2"), "Saúde");
+  // renomeada: segue o id
+  assert.equal((await put("/api/categories/default-alimentacao", { name: "Comida" })).status, 200);
+  assert.equal((await post("/api/receipts", nota("n3"))).status, 201);
+  assert.equal(await lastCategory("n3"), "Comida");
+  // arquivada: vai para Casa / Utilidades
+  assert.equal((await put("/api/categories/default-alimentacao", { archived: true })).status, 200);
+  assert.equal((await post("/api/receipts", nota("n4"))).status, 201);
+  assert.equal(await lastCategory("n4"), "Casa / Utilidades");
+  // a escolhida pela pessoa sempre manda
+  assert.equal((await post("/api/receipts", { ...nota("n5"), category: "Lazer / Hobbies" })).status, 201);
+  assert.equal(await lastCategory("n5"), "Lazer / Hobbies");
 });
