@@ -211,7 +211,7 @@ test("finalizar compra: marca comprados e lança UM gasto; repetir não duplica"
   assert.equal(expenses.length, 1);
   assert.equal(expenses[0].description, "Atacadão");
   assert.equal(expenses[0].value, 105.5);
-  assert.equal(expenses[0].category, "Casa / Utilidades");
+  assert.equal(expenses[0].category, "Alimentação");
   assert.equal(expenses[0].paymentMethod, "Pix");
 
   const again = await (await post("/api/shopping/lists/default-mercado/checkout", body)).json();
