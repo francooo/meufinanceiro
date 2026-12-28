@@ -1079,8 +1079,16 @@ export default function HomeScreen({ email, onSignOut }) {
   };
 
   const closingSuggestions = useMemo(
-    () => [...new Set([...cards.map((c) => c.paymentMethod), ...cardClosings.map((c) => c.cardName)].filter(Boolean))],
-    [cards, cardClosings]
+    () => [
+      ...new Set(
+        [
+          ...(registry || []).filter((r) => !r.archived && r.kind === "card").map((r) => r.name),
+          ...cards.map((c) => c.paymentMethod),
+          ...cardClosings.map((c) => c.cardName),
+        ].filter(Boolean)
+      ),
+    ],
+    [registry, cards, cardClosings]
   );
 
   const signOutNow = () => {
@@ -1404,7 +1412,7 @@ export default function HomeScreen({ email, onSignOut }) {
       ) : null}
 
       {closingModal ? (
-        <CardClosingModal visible key={closingModal.item?.id || "novo"} item={closingModal.item} suggestions={closingSuggestions} onClose={() => setClosingModal(null)} onSave={saveClosing} />
+        <CardClosingModal visible key={closingModal.item?.id || "novo"} item={closingModal.item} suggestions={closingSuggestions} onClose={() => setClosingModal(null)} onSave={saveClosing} onCreateCard={createPaymentMethod} />
       ) : null}
 
       {modal ? (
