@@ -2,7 +2,7 @@
    atualizar-saldo, novo-fechamento, nova-divida, novo-desejo, novo-item-*).
    Todos preservam os campos e regras da versão anterior. */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CircleDot, CreditCard, Info, Landmark, Package, Repeat, ShoppingCart, BarChart3, X } from "lucide-react";
+import { CircleDot, CreditCard, Info, Landmark, Package, Plus, Repeat, ShoppingCart, BarChart3, X } from "lucide-react";
 import { Button, IconBubble, Switch } from "../ui/core.jsx";
 import { CategoryChips, DateInput, Field, Modal, ModalFooter, MoneyInput, MoreOptions, OptionCards, PaymentSelect, Segmented, TextArea, TextInput } from "../ui/form.jsx";
 import { allPaymentMethods, categoryOptions, expensePaymentMethods, paymentMethodMeta } from "../lib/catalog.jsx";
@@ -461,8 +461,58 @@ export function BalanceModal({ card, onClose, onSave }) {
   );
 }
 
+/* Cadastro rápido de cartão dentro do fechamento (o mesmo POST de
+   Configurações › Formas de pagamento). Fica no próprio modal, sem abrir outro
+   por cima: o Esc fecharia os dois. Falha (nome repetido, sem conexão) aparece
+   aqui, sem perder o que foi digitado. */
+function NewCardForm({ presetName, onCreate, onCreated, onCancel }) {
+  const [name, setName] = useState(presetName);
+  const [digits, setDigits] = useState("");
+  const [closing, setClosing] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const closingBad = closing !== "" && (Number(closing) < 1 || Number(closing) > 31);
+  const canCreate = name.trim() !== "" && !busy && !closingBad;
+  const create = async () => {
+    if (!canCreate) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onCreate({ name: name.trim(), kind: "card", lastDigits: digits || null, closingDay: closing ? Number(closing) : null });
+      onCreated(name.trim());
+    } catch (err) {
+      setError(err?.message === "unauthorized" ? "Sua sessão expirou." : err?.message || "Não foi possível cadastrar o cartão.");
+      setBusy(false);
+    }
+  };
+  const onEnter = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      create();
+    }
+  };
+  return (
+    <div className="rounded-xl border border-line bg-surface-2 p-4 grid gap-3">
+      <p className="text-[14px] font-medium text-ink">Novo cartão</p>
+      <TextInput icon={CreditCard} autoFocus aria-label="Nome do cartão" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter} placeholder="Ex.: Cartão Inter" maxLength={60} />
+      <div className="grid grid-cols-2 gap-3">
+        <TextInput aria-label="Final do cartão" value={digits} onChange={(e) => setDigits(e.target.value.replace(/\D/g, "").slice(0, 4))} onKeyDown={onEnter} placeholder="Final (opcional)" inputMode="numeric" />
+        <TextInput aria-label="Dia do fechamento" value={closing} onChange={(e) => setClosing(e.target.value.replace(/\D/g, "").slice(0, 2))} onKeyDown={onEnter} placeholder="Dia do fechamento" inputMode="numeric" />
+      </div>
+      {closingBad && <p className="text-[13px] text-coral">Use um dia de 1 a 31.</p>}
+      {error && <p className="text-[13px] text-coral">{error}</p>}
+      <p className="text-[13px] text-muted">O cartão entra em Formas de pagamento e aparece nos gastos e filtros de todos os meses.</p>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={create} disabled={!canCreate}>{busy ? "Cadastrando…" : "Cadastrar cartão"}</Button>
+        <Button size="sm" variant="secondary" onClick={onCancel} disabled={busy}>Cancelar</Button>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- fechamento ---------- */
-export function ClosingModal({ item, suggestions = [], onClose, onSave }) {
+export function ClosingModal({ item, suggestions = [], onClose, onSave, onCreateCard }) {
+  const [creating, setCreating] = useState(false);
   const [cardName, setCardName] = useState(item?.cardName || "");
   const [value, setValue] = useState(item ? amountToInput(item.value) : "");
   const canSave = cardName.trim() !== "" && value !== "" && validAmount(value);
@@ -483,7 +533,23 @@ export function ClosingModal({ item, suggestions = [], onClose, onSave }) {
             <option key={s} value={s} />
           ))}
         </datalist>
+        {onCreateCard && !creating && (
+          <button type="button" onClick={() => setCreating(true)} className="mt-2 inline-flex items-center gap-1.5 text-[14px] font-semibold text-positive hover:underline">
+            <Plus size={15} /> Novo cartão
+          </button>
+        )}
       </Field>
+      {creating && (
+        <NewCardForm
+          presetName={suggestions.includes(cardName.trim()) ? "" : cardName.trim()}
+          onCreate={onCreateCard}
+          onCreated={(name) => {
+            setCardName(name);
+            setCreating(false);
+          }}
+          onCancel={() => setCreating(false)}
+        />
+      )}
       <Field label="Valor a pagar">
         <MoneyInput big value={value} onChange={setValue} invalid={value !== "" && !validAmount(value)} />
       </Field>
