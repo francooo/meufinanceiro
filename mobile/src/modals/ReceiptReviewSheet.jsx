@@ -45,7 +45,7 @@ function Warn({ children }) {
   );
 }
 /* Sugestão com um botão: "Nome oficial: Zaffari · Usar". */
-function Suggest({ text, action, onPress }) {
+export function Suggest({ text, action, onPress }) {
   const { colors } = useTheme();
   return (
     <View className="flex-row items-center gap-2 rounded-[10px] bg-tint-green px-3 py-2 mt-1.5">

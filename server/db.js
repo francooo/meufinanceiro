@@ -2823,17 +2823,30 @@ export async function saveCnpjCache(c) {
 }
 
 /* Nomes já gravados, um por loja e descrição da nota (o mais recente), para
-   sugerir o nome na conferência. */
-export async function getNameHistory(email) {
+   sugerir o nome na conferência. `excludeReceiptId`: ao corrigir uma nota, os
+   itens dela mesma não contam (senão ela sugeriria o próprio nome). */
+export async function getNameHistory(email, { excludeReceiptId = null } = {}) {
   const { rows } = await pool.query(
     `SELECT DISTINCT ON (r.store_key, i.description) r.store_key AS "storeKey", i.description, i.name
        FROM receipt_items i JOIN receipts r ON r.user_email = i.user_email AND r.id = i.receipt_id
-      WHERE i.user_email = $1
+      WHERE i.user_email = $1 AND ($2::text IS NULL OR i.receipt_id <> $2)
       ORDER BY r.store_key, i.description, r.issued_on DESC
       LIMIT 4000`,
-    [normalizeEmail(email)]
+    [normalizeEmail(email), excludeReceiptId]
   );
   return rows;
+}
+
+/* Loja e itens de uma nota salva, para as sugestões do "Corrigir". */
+export async function getReceiptForSuggestions(email, id) {
+  const u = normalizeEmail(email);
+  const { rows } = await pool.query("SELECT store_key FROM receipts WHERE user_email = $1 AND id = $2", [u, id]);
+  if (!rows[0]) throw new NotFoundError("Nota não encontrada.");
+  const items = await pool.query(
+    "SELECT idx, description, name FROM receipt_items WHERE user_email = $1 AND receipt_id = $2 ORDER BY idx",
+    [u, id]
+  );
+  return { storeKey: rows[0].store_key, items: items.rows };
 }
 
 /* Corrigir nota salva: loja (nome e CNPJ) e nomes dos itens. Valores, data e

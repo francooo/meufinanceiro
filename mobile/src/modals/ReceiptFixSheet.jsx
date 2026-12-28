@@ -4,7 +4,7 @@
 
    Com CNPJ, "Buscar nome oficial" consulta o servidor (que consulta a
    BrasilAPI, com cache). Falha na consulta ou ao salvar aparece na folha. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Text, TextInput, View } from "react-native";
 import { AlertTriangle, Search, Store } from "lucide-react-native";
 import { Sheet } from "../ui/Sheet";
@@ -12,8 +12,9 @@ import { Field, TextField } from "../ui/fields";
 import { Button } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 import { cnpjDigits, formatCnpj, renamedItems } from "../core/receipts";
+import { Suggest } from "./ReceiptReviewSheet";
 
-export default function ReceiptFixSheet({ receipt, onClose, onSave, onLookup }) {
+export default function ReceiptFixSheet({ receipt, onClose, onSave, onLookup, onSuggest }) {
   const { colors } = useTheme();
   const [store, setStore] = useState(receipt.storeName || "");
   const [cnpj, setCnpj] = useState(formatCnpj(receipt.cnpj || ""));
@@ -22,6 +23,21 @@ export default function ReceiptFixSheet({ receipt, onClose, onSave, onLookup }) 
   const [looking, setLooking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [suggestions, setSuggestions] = useState({});
+  const [suggestError, setSuggestError] = useState("");
+
+  /* Sugestões de nome (o usado em outra nota da mesma loja, ou o produto mais
+     parecido). Só ajudam: se falharem, a correção continua e a falha aparece. */
+  useEffect(() => {
+    if (!onSuggest) return undefined;
+    let alive = true;
+    onSuggest()
+      .then((out) => alive && setSuggestions(Object.fromEntries((out?.items || []).map((s) => [s.idx, s]))))
+      .catch((err) => alive && setSuggestError(err.message || "Não foi possível buscar sugestões de nomes agora."));
+    return () => {
+      alive = false;
+    };
+  }, [receipt.id]);
 
   const digits = cnpjDigits(cnpj);
   const cnpjBad = digits.length > 0 && digits.length !== 14;
@@ -94,6 +110,7 @@ export default function ReceiptFixSheet({ receipt, onClose, onSave, onLookup }) 
       </Field>
 
       <Field label={`Itens (${(receipt.items || []).length})`}>
+        {suggestError ? <Text className="font-brand text-[12px] text-muted mb-1.5">{suggestError}</Text> : null}
         <View className="rounded-[14px] border border-line">
           {(receipt.items || []).map((it, i) => (
             <View key={it.idx} className={"px-3 py-2.5 gap-1 " + (i > 0 ? "border-t border-line" : "")}>
@@ -107,6 +124,13 @@ export default function ReceiptFixSheet({ receipt, onClose, onSave, onLookup }) 
               />
               {it.description && it.description !== names[it.idx] ? (
                 <Text className="font-brand text-[12px] text-muted">Na nota: {it.description}</Text>
+              ) : null}
+              {suggestions[it.idx] && suggestions[it.idx].name !== names[it.idx] ? (
+                <Suggest
+                  text={(suggestions[it.idx].sameCode ? "Nome que você já usou nesta loja: " : "Parece com: ") + suggestions[it.idx].name}
+                  action="Usar"
+                  onPress={() => setNames((prev) => ({ ...prev, [it.idx]: suggestions[it.idx].name }))}
+                />
               ) : null}
             </View>
           ))}
