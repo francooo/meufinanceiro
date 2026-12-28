@@ -1629,7 +1629,7 @@ export default function App() {
       )}
       {modal?.mode === "balance" && <BalanceModal card={modal.item} onClose={closeModal} onSave={saveCard} />}
       {modal?.mode === "closing" && (
-        <ClosingModal item={modal.item} suggestions={closingSuggestions} onClose={closeModal} onSave={saveClosing} />
+        <ClosingModal item={modal.item} suggestions={closingSuggestions} onClose={closeModal} onSave={saveClosing} onCreateCard={createPaymentMethod} />
       )}
       {modal?.mode === "wish" && <WishModal item={modal.item} onClose={closeModal} onSave={saveWish} />}
       {modal?.mode === "pair" && <PairModal onClose={closeModal} />}
