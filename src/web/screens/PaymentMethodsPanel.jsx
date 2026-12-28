@@ -63,7 +63,7 @@ function EditRow({ item, onSave, onCancel }) {
         )}
         {kind === "card" && (
           <div className="w-36">
-            <TextInput aria-label="Dia do fechamento" value={closing} onChange={(e) => setClosing(e.target.value.replace(/D/g, "").slice(0, 2))} placeholder="Dia do fechamento" inputMode="numeric" />
+            <TextInput aria-label="Dia do fechamento" value={closing} onChange={(e) => setClosing(e.target.value.replace(/\D/g, "").slice(0, 2))} placeholder="Dia do fechamento" inputMode="numeric" />
           </div>
         )}
       </div>
