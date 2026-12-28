@@ -13,6 +13,7 @@ if (!/@(localhost|127\.0\.0\.1)[:/]/.test(URL_)) {
 process.env.DOTENV_CONFIG_PATH = new URL("./.env.nao-existe", import.meta.url).pathname;
 process.env.DATABASE_URL = URL_;
 process.env.SESSION_SECRET = "segredo-de-teste";
+process.env.CNPJ_LOOKUP_URL = "off"; // nunca consultar a BrasilAPI de verdade nos testes
 process.env.GOOGLE_CLIENT_IDS = "teste.apps.googleusercontent.com";
 delete process.env.ALLOWED_EMAIL;
 delete process.env.ALLOWED_EMAILS;
@@ -57,10 +58,10 @@ const call = (method, path, body, token = tokenA) =>
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-const KEY = "35250312345678000190650010000123451000123456";
+const KEY = "35250312345678000195650010000123451000123450";
 const nota = (extra = {}) => ({
   id: "n-1",
-  store: { name: "Atacadão", cnpj: "12345678000190" },
+  store: { name: "Atacadão", cnpj: "12345678000195" },
   date: "2025-03-14",
   time: "18:42",
   accessKey: KEY,

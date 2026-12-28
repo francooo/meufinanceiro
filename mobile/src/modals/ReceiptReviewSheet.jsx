@@ -9,10 +9,16 @@
    O botão Salvar nunca fica mudo: com algo a corrigir ele diz o quê, e uma
    falha da API aparece em alerta e no topo da folha. A folha é comprida (uma
    nota tem dezenas de itens) e um aviso no fim dela ficava fora da tela — foi
-   assim que "nota já lançada" passou por "não aconteceu nada". */
+   assim que "nota já lançada" passou por "não aconteceu nada".
+
+   O servidor confere CNPJ, chave de acesso e data (avisos junto do campo),
+   sugere o nome oficial da loja ou uma loja parecida que a pessoa já tem, e
+   por item o nome que ela já usou. Nada é trocado sem ela ver: o nome usado
+   na mesma loja vem preenchido, com "usar o lido" ao lado. */
 import { useMemo, useState } from "react";
 import { Alert, Text, TextInput, View } from "react-native";
-import { AlertTriangle, CheckCircle2, CreditCard, Plus, Store, Tag, Trash2 } from "lucide-react-native";
+import { AlertTriangle, CheckCircle2, CreditCard, Plus, Sparkles, Store, Tag, Trash2 } from "lucide-react-native";
+import { Touchable } from "../ui/Touchable";
 import { Sheet } from "../ui/Sheet";
 import { AmountField, DateField, Field, SegmentedField, SelectField, SwitchRow, TextField } from "../ui/fields";
 import { Button, IconButton } from "../ui/kit";
@@ -28,6 +34,30 @@ const toInput = (n) => (n == null ? "" : amountToInput(n));
 const qtyInput = (n) => (n == null ? "1" : String(n).replace(".", ","));
 const readMoney = (s) => (String(s).trim() === "" ? NaN : parseAmount(s));
 
+/* Aviso da conferência (dourado), junto do campo. */
+function Warn({ children }) {
+  const { colors } = useTheme();
+  return (
+    <View className="flex-row items-start gap-2 rounded-[10px] bg-tint-gold px-3 py-2 mt-1.5">
+      <AlertTriangle size={15} color={colors.gold} />
+      <Text className="flex-1 font-brand text-[13px] text-ink">{children}</Text>
+    </View>
+  );
+}
+/* Sugestão com um botão: "Nome oficial: Zaffari · Usar". */
+function Suggest({ text, action, onPress }) {
+  const { colors } = useTheme();
+  return (
+    <View className="flex-row items-center gap-2 rounded-[10px] bg-tint-green px-3 py-2 mt-1.5">
+      <Sparkles size={15} color={colors.positive} />
+      <Text className="flex-1 font-brand text-[13px] text-ink" numberOfLines={2}>{text}</Text>
+      <Touchable variant="icon" onPress={onPress} className="px-1 py-1">
+        <Text className="font-brand-semibold text-[13px] text-positive">{action}</Text>
+      </Touchable>
+    </View>
+  );
+}
+
 const saveErrorMessage = (err) =>
   err.status === 409 && /já foi lançada/i.test(err.message || "")
     ? "Esta nota já foi lançada antes, e o gasto dela já está no mês da compra. Nada foi gravado de novo. Ela aparece em Notas fiscais do mês da compra."
@@ -36,10 +66,25 @@ const saveErrorMessage = (err) =>
 export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods, onClose, onSave }) {
   const { colors } = useTheme();
   const [ids] = useState(() => ({ receipt: uid(), expense: uid() }));
-  const [store, setStore] = useState(proposal.store?.name || "");
+  const [store, setStore] = useState(proposal.store?.label || proposal.store?.name || "");
+  const [cnpj, setCnpj] = useState(proposal.store?.cnpj || null);
+  const warns = (fields) => (proposal.warnings || []).filter((w) => fields.includes(w.field));
+  const official = proposal.store?.official;
+  const storeSuggestion = proposal.store?.suggestion;
   const [date, setDate] = useState(proposal.date ? isoToBr(proposal.date) : "");
   const [rows, setRows] = useState(() =>
-    proposal.items.map((it) => ({ key: uid(), description: it.description, name: it.name, qty: qtyInput(it.qty), unit: it.unit, total: toInput(it.total), doubtful: it.doubtful }))
+    proposal.items.map((it) => ({
+      key: uid(),
+      description: it.description,
+      /* Mesmo código na mesma loja: o nome que a pessoa já usou vem preenchido. */
+      name: it.suggestion?.sameCode ? it.suggestion.name : it.name,
+      readName: it.name,
+      suggestion: it.suggestion || null,
+      qty: qtyInput(it.qty),
+      unit: it.unit,
+      total: toInput(it.total),
+      doubtful: it.doubtful,
+    }))
   );
   const [discount, setDiscount] = useState(toInput(proposal.discount || 0));
   const [total, setTotal] = useState(toInput(proposal.total));
@@ -85,7 +130,7 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
     try {
       await onSave({
         id: ids.receipt,
-        store: { name: store.trim(), cnpj: proposal.store?.cnpj || null },
+        store: { name: store.trim(), cnpj: cnpj || null },
         date: iso,
         time: proposal.time || null,
         accessKey: proposal.accessKey || null,
@@ -133,9 +178,22 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
       ) : null}
       <Field label="Loja">
         <TextField value={store} onChangeText={setStore} placeholder="Nome do mercado ou farmácia" icon={Store} maxLength={120} invalid={!store.trim()} />
+        {official && official !== store ? <Suggest text={`Nome oficial pelo CNPJ: ${official}`} action="Usar" onPress={() => setStore(official)} /> : null}
+        {storeSuggestion && store !== storeSuggestion.name && store !== storeSuggestion.label ? (
+          <Suggest
+            text={`É a loja ${storeSuggestion.label}, que você já tem?`}
+            action="Sim"
+            onPress={() => {
+              setStore(storeSuggestion.name);
+              setCnpj(storeSuggestion.cnpj);
+            }}
+          />
+        ) : null}
+        {warns(["store", "cnpj", "accessKey"]).map((w, i) => <Warn key={i}>{w.message}</Warn>)}
       </Field>
       <Field label="Data da compra" error={iso ? undefined : "Informe a data."}>
         <DateField value={date} onChangeText={setDate} invalid={!iso} clearable={false} />
+        {warns(["date"]).map((w, i) => <Warn key={i}>{w.message}</Warn>)}
       </Field>
 
       <Field label={`Itens (${rows.length})`}>
@@ -170,6 +228,11 @@ export default function ReceiptReviewSheet({ proposal, shopItems, paymentMethods
                     <AmountField value={r.total} onChangeText={(v) => setRow(r.key, { total: v, doubtful: false })} invalid={totalBad} />
                   </View>
                 </View>
+                {r.suggestion?.sameCode && r.name === r.suggestion.name && r.readName !== r.suggestion.name ? (
+                  <Suggest text="Nome que você já usou nesta loja." action="Usar o lido" onPress={() => setRow(r.key, { name: r.readName })} />
+                ) : r.suggestion && !r.suggestion.sameCode && r.name !== r.suggestion.name ? (
+                  <Suggest text={`Parece com: ${r.suggestion.name}`} action="Usar" onPress={() => setRow(r.key, { name: r.suggestion.name })} />
+                ) : null}
                 {r.doubtful || (r.description && r.description !== r.name) ? (
                   <Text className="font-brand text-[12px] text-muted">
                     {r.doubtful ? <Text className="font-brand-semibold text-gold">Confira este item · </Text> : null}

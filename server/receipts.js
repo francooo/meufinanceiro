@@ -8,12 +8,21 @@
  *   PATCH  /api/receipts/:id/items/:idx  peças de um item pesado (informadas à mão)
  *   POST   /api/prices/links    junta dois produtos ("é o mesmo")
  *   DELETE /api/prices/links/:aliasKey  separa de novo
+ *   GET    /api/prices/duplicates       pares que parecem o mesmo produto
+ *   POST   /api/prices/duplicates/dismiss  "não são iguais"
+ *   PATCH  /api/receipts/:id    corrigir loja e nomes dos itens (valores não mudam)
+ *   GET    /api/stores          lojas da pessoa, com o nome exibido
+ *   PUT    /api/stores/:key     dar nome a uma loja
+ *   GET    /api/cnpj/:cnpj      nome oficial de um CNPJ (BrasilAPI, com cache)
  *   GET    /api/prices/inflation  variação do preço da sua cesta, mês a mês
  *   GET    /api/receipts/summary?month=  raio-X: gasto em mercado/farmácia por loja
  *
  * A leitura da foto (POST /api/receipts/read) fica em assistant.js, junto do
  * cliente da Groq: ela só PROPÕE, não grava nada. */
+import { getStores, getStoreLabels, renameStore, updateReceipt, getDismissedPairs, dismissPair, hitRateLimit } from "./db.js";
+import { lookupCnpj } from "./cnpj-lookup.js";
 import { createReceipt, getReceipts, deleteReceipt, getPriceRows, getInflationRows, getProductLinks, setReceiptItemPieces, linkProducts, unlinkProduct, getReceiptTotals, NotFoundError, ConflictError, DuplicateReceiptError, MAX_ID_LENGTH } from "./db.js";
+import { validCnpj, buildPriceHistory, duplicatePairs, titleCase } from "./receipt-core.js";
 import { receiptProblem, receiptRows, priceReport, normalizeProductName, basketInflation, marketSummary, prevMonthOf } from "./receipt-core.js";
 
 const MONTH_RE = /^\d{4}-\d{2}$/;
@@ -33,7 +42,11 @@ export function registerReceiptRoutes(app, { requireAuth }) {
     if (createExpense && !validId(b.expenseId)) return res.status(400).json({ error: "Id do gasto inválido." });
     const markDoneIds = Array.isArray(b.markDoneIds) ? b.markDoneIds.filter(validId).slice(0, 500) : [];
     try {
-      const out = await createReceipt(req.userEmail, b.id, receiptRows(b), {
+      const rows = receiptRows(b);
+      /* Guarda o nome oficial da loja no cache antes de gravar. Falha na
+         consulta não impede a nota (fica o nome lido; o log registra). */
+      if (rows.cnpj) await lookupCnpj(rows.cnpj);
+      const out = await createReceipt(req.userEmail, b.id, rows, {
         createExpense,
         expenseId: b.expenseId,
         paymentMethod: text(b.paymentMethod, 60),
@@ -103,12 +116,112 @@ export function registerReceiptRoutes(app, { requireAuth }) {
     if (period !== "all" && !PERIOD_DAYS[period]) return res.status(400).json({ error: "Período inválido. Use 30d, 90d, 365d ou all." });
     const since = period === "all" ? "" : daysAgo(PERIOD_DAYS[period]);
     try {
-      const [rows, links] = await Promise.all([getPriceRows(req.userEmail, { kind, since }), getProductLinks(req.userEmail)]);
+      const [rows, links, labels] = await Promise.all([getPriceRows(req.userEmail, { kind, since }), getProductLinks(req.userEmail), getStoreLabels(req.userEmail)]);
+      for (const r of rows) r.store = labels.get(r.storeKey) || r.store;
       const out = priceReport(rows, links, { q, store: str(req.query.store).slice(0, 120), compared: req.query.compared === "1" });
       res.json({ ...out, products: out.products.slice(0, 200) });
     } catch (err) {
       console.error("GET /api/prices failed:", err);
       res.status(500).json({ error: "Falha ao carregar os preços." });
+    }
+  });
+
+  app.get("/api/prices/duplicates", requireAuth, async (req, res) => {
+    try {
+      const [rows, links, dismissed] = await Promise.all([getPriceRows(req.userEmail), getProductLinks(req.userEmail), getDismissedPairs(req.userEmail)]);
+      res.json({ pairs: duplicatePairs(buildPriceHistory(rows, links), dismissed) });
+    } catch (err) {
+      console.error("GET /api/prices/duplicates failed:", err);
+      res.status(500).json({ error: "Falha ao procurar produtos repetidos." });
+    }
+  });
+
+  app.post("/api/prices/duplicates/dismiss", requireAuth, async (req, res) => {
+    const { a, b } = req.body || {};
+    if (!validKey(a) || !validKey(b) || a === b) return res.status(400).json({ error: "Produtos inválidos." });
+    try {
+      res.json({ ok: true, ...(await dismissPair(req.userEmail, a, b)) });
+    } catch (err) {
+      console.error("POST /api/prices/duplicates/dismiss failed:", err);
+      res.status(500).json({ error: "Falha ao gravar." });
+    }
+  });
+
+  app.patch("/api/receipts/:id", requireAuth, async (req, res) => {
+    if (!validId(req.params.id)) return res.status(400).json({ error: "Nota inválida." });
+    const b = req.body || {};
+    const patch = {};
+    if (b.storeName !== undefined) {
+      patch.storeName = text(b.storeName, 120);
+      if (!patch.storeName) return res.status(400).json({ error: "Nome da loja obrigatório." });
+    }
+    if (b.cnpj !== undefined) {
+      if (b.cnpj === null || b.cnpj === "") patch.cnpj = null;
+      else {
+        patch.cnpj = validCnpj(b.cnpj);
+        if (!patch.cnpj) return res.status(400).json({ error: "CNPJ inválido. Confira os 14 dígitos." });
+      }
+    }
+    if (b.items !== undefined) {
+      if (!Array.isArray(b.items) || b.items.length > 150) return res.status(400).json({ error: "Itens inválidos." });
+      patch.items = [];
+      for (const it of b.items) {
+        const name = text(it?.name, 200);
+        if (!Number.isInteger(it?.idx) || it.idx < 0 || !name) return res.status(400).json({ error: "Todo item precisa de nome." });
+        patch.items.push({ idx: it.idx, name });
+      }
+    }
+    try {
+      if (patch.cnpj) await lookupCnpj(patch.cnpj);
+      res.json({ ok: true, ...(await updateReceipt(req.userEmail, req.params.id, patch)) });
+    } catch (err) {
+      if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
+      console.error("PATCH /api/receipts/:id failed:", err);
+      res.status(500).json({ error: "Falha ao corrigir a nota." });
+    }
+  });
+
+  app.get("/api/stores", requireAuth, async (req, res) => {
+    try {
+      const stores = await getStores(req.userEmail);
+      res.json({
+        stores: stores.map((s) => ({
+          key: s.key, cnpj: s.cnpj, label: s.label, customName: s.customName, readName: s.readName,
+          official: titleCase(s.fantasia || s.razao || "") || null,
+        })),
+      });
+    } catch (err) {
+      console.error("GET /api/stores failed:", err);
+      res.status(500).json({ error: "Falha ao carregar as lojas." });
+    }
+  });
+
+  app.put("/api/stores/:key", requireAuth, async (req, res) => {
+    if (!validKey(req.params.key)) return res.status(400).json({ error: "Loja inválida." });
+    const n = req.body?.name;
+    if (!(n === null || n === "" || (typeof n === "string" && n.trim().length <= 60))) return res.status(400).json({ error: "Nome inválido (até 60 caracteres)." });
+    try {
+      res.json({ ok: true, ...(await renameStore(req.userEmail, req.params.key, typeof n === "string" ? n.trim() : null)) });
+    } catch (err) {
+      if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
+      console.error("PUT /api/stores/:key failed:", err);
+      res.status(500).json({ error: "Falha ao renomear a loja." });
+    }
+  });
+
+  app.get("/api/cnpj/:cnpj", requireAuth, async (req, res) => {
+    const cnpj = validCnpj(req.params.cnpj);
+    if (!cnpj) return res.status(400).json({ error: "CNPJ inválido. Confira os 14 dígitos." });
+    try {
+      if (!(await hitRateLimit(`cnpj:${req.userEmail}`, 30, 3600))) return res.status(429).json({ error: "Muitas consultas. Tente mais tarde." });
+      const out = await lookupCnpj(cnpj);
+      if (!out) return res.status(503).json({ error: "Consulta de CNPJ desligada." });
+      if (out.error) return res.status(503).json({ error: out.error });
+      if (out.notFound) return res.status(404).json({ error: "CNPJ não encontrado na Receita." });
+      res.json({ cnpj, label: titleCase(out.fantasia || out.razao || ""), razao: out.razao, bairro: out.bairro, municipio: out.municipio, uf: out.uf });
+    } catch (err) {
+      console.error("GET /api/cnpj/:cnpj failed:", err);
+      res.status(500).json({ error: "Falha ao consultar o CNPJ." });
     }
   });
 

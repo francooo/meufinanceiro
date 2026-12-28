@@ -2,11 +2,17 @@
    servidor com os itens das notas salvas. Cada compra mostra o valor pago, a
    quantidade da nota e, nos itens pesados, as peças que a pessoa informar.
    Filtros por tipo, período e loja; a tag diz onde o produto está mais
-   barato, e produtos com nomes diferentes podem ser juntados à mão. */
+   barato, e produtos com nomes diferentes podem ser juntados à mão.
+
+   "Possíveis repetidos" lista pares de nomes parecidos (o servidor calcula):
+   Juntar usa a mesma junção manual; "Não são iguais" esconde o par de vez.
+   Com uma loja filtrada, "Renomear loja" dá a ela o nome que a pessoa quiser. */
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Modal, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChevronDown, Link2, Store, Tags, Trophy, Unlink, X } from "lucide-react-native";
+import { ChevronDown, Copy, Link2, Pencil, Store, Tags, Trophy, Unlink, X } from "lucide-react-native";
+import { Sheet } from "../ui/Sheet";
+import { Field, TextField } from "../ui/fields";
 import { EmptyState, FilterChip, IconButton, OptionSheet, Panel, SearchField, Toast, ToggleChip } from "../ui/kit";
 import { Touchable } from "../ui/Touchable";
 import { STROKE } from "../ui/icons";
@@ -216,6 +222,74 @@ function ProductRow({ p, first, open, store, onToggle, onPieces, onJoin, onUnlin
   );
 }
 
+/* Pares de produtos com nomes parecidos, para juntar ou descartar. */
+function Duplicates({ reloadKey, onJoin, onDismiss }) {
+  const { colors } = useTheme();
+  const [pairs, setPairs] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    api
+      .duplicates()
+      .then((p) => alive && (setPairs(p), setError("")))
+      .catch((err) => alive && setError(err.message));
+    return () => {
+      alive = false;
+    };
+  }, [reloadKey]);
+  if (error) return <Text className="font-brand text-[13px] text-coral">Possíveis repetidos: {error}</Text>;
+  if (!pairs?.length) return null;
+  return (
+    <Panel>
+      <View className="flex-row items-center gap-2 mb-1">
+        <Copy size={18} color={colors.gold} strokeWidth={STROKE} />
+        <Text className="flex-1 font-brand-semibold text-[14px] text-heading">Possíveis repetidos</Text>
+      </View>
+      <Text className="font-brand text-[12px] text-muted mb-1">Nomes parecidos podem ser o mesmo produto lido de jeitos diferentes.</Text>
+      {pairs.slice(0, 5).map((p, i) => (
+        <View key={p.a.key + "|" + p.b.key} className={"py-2 gap-1.5 " + (i > 0 ? "border-t border-line" : "")}>
+          <Text className="font-brand text-[13px] text-ink">{p.a.name}</Text>
+          <Text className="font-brand text-[13px] text-ink">{p.b.name}</Text>
+          <View className="flex-row gap-4">
+            <Touchable variant="icon" onPress={() => onJoin(p.a, p.b)} className="py-1">
+              <Text className="font-brand-semibold text-[13px] text-positive">Juntar</Text>
+            </Touchable>
+            <Touchable variant="icon" onPress={() => onDismiss(p)} className="py-1">
+              <Text className="font-brand-semibold text-[13px] text-muted">Não são iguais</Text>
+            </Touchable>
+          </View>
+        </View>
+      ))}
+    </Panel>
+  );
+}
+
+/* Dar nome a uma loja: vale para todas as notas dela (vazio volta ao nome oficial ou lido). */
+function RenameStoreSheet({ label, onClose, onSave }) {
+  const [name, setName] = useState(label);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(name.trim());
+    } catch (err) {
+      setError(err.message || "Falha ao renomear a loja.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Sheet visible title="Renomear loja" subtitle="O nome vale para todas as notas desta loja." onClose={onClose} onSave={save} canSave={!saving} saveLabel={saving ? "Salvando…" : "Salvar"}>
+      <Field label="Nome da loja" hint="Deixe em branco para voltar ao nome oficial." error={error || undefined}>
+        <TextField value={name} onChangeText={setName} icon={Store} maxLength={60} autoFocus />
+      </Field>
+    </Sheet>
+  );
+}
+
 export default function PricesScreen({ visible, onClose }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -282,6 +356,24 @@ export default function PricesScreen({ visible, onClose }) {
       setActionError(err.message);
     }
   }
+  async function dismiss(pair) {
+    setActionError("");
+    try {
+      await api.dismissDuplicate(pair.a.key, pair.b.key);
+      reload();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
+  /* A loja filtrada é um nome exibido; renomeia toda loja que aparece com ele. */
+  async function renameFiltered(name) {
+    const keys = (await api.stores()).filter((s) => s.label === store).map((s) => s.key);
+    if (!keys.length) throw new Error("Loja não encontrada. Recarregue a tela.");
+    for (const key of keys) await api.renameStore(key, name);
+    setSheet(null);
+    setStore("");
+    reload();
+  }
   async function unlink(aliasKey) {
     setActionError("");
     try {
@@ -324,7 +416,16 @@ export default function PricesScreen({ visible, onClose }) {
             <FilterChip icon={Store} label={store || "Todas as lojas"} active={Boolean(store)} onPress={() => setSheet("store")} />
             <ToggleChip label="Só com comparação" value={compared} onChange={setCompared} />
           </ScrollView>
+          {store ? (
+            <View className="self-start">
+              <Touchable variant="icon" onPress={() => setSheet("rename")} className="flex-row items-center gap-1.5 py-1">
+                <Pencil size={14} color={colors.positive} />
+                <Text className="font-brand-semibold text-[13px] text-positive">Renomear loja</Text>
+              </Touchable>
+            </View>
+          ) : null}
           {actionError ? <Text className="font-brand text-[13px] text-coral">{actionError}</Text> : null}
+          {visible && !filtered ? <Duplicates reloadKey={reloadKey} onJoin={join} onDismiss={dismiss} /> : null}
           {ranking.length >= 2 && ranking[0].wins > 0 ? (
             <Panel>
               <View className="flex-row items-center gap-2">
@@ -388,6 +489,7 @@ export default function PricesScreen({ visible, onClose }) {
         >
           <Text className="font-brand text-[12px] text-muted pb-2">O histórico dos dois vira um só, e as próximas notas também entram juntas. Dá para separar depois.</Text>
         </OptionSheet>
+        {sheet === "rename" ? <RenameStoreSheet label={store} onClose={() => setSheet(null)} onSave={renameFiltered} /> : null}
         {toast ? <Toast message={toast.message} actionLabel="Desfazer" onAction={undoToast} onClose={() => setToast(null)} bottom={insets.bottom + 16} /> : null}
       </View>
     </Modal>

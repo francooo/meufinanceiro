@@ -5,7 +5,7 @@ import { LIST_KINDS, DEFAULT_LIST_NAME, CHECKOUT_CATEGORY, defaultListId, parseQ
 import { DEFAULT_CATEGORIES, CATEGORY_FALLBACK, CHECKOUT_CATEGORY_IDS, roleOf, activeNames } from "./categories-core.js";
 import { DEFAULT_WALLETS, WALLET_FALLBACK, WALLET_IDS_SQL, resolveWalletIds, legacyFlags } from "./wallets-core.js";
 import { LIST_TYPE_FALLBACK, ORPHAN_TYPE_NAME, isBuiltinKind } from "./list-types-core.js";
-import { productMatchKey, linkMap, resolveKey } from "./receipt-core.js";
+import { productMatchKey, linkMap, resolveKey, storeKeyOf, storeLabels, validCnpj, pairId, normalizeProductName as normName } from "./receipt-core.js";
 
 const { Pool } = pg;
 
@@ -76,7 +76,7 @@ const MIGRATION_LOCK = 724_310_552;
    mesmo sem ter o que fazer, e seguravam essa trava até o fim da transação
    enquanto outra instância já atendia pedidos — o "deadlock detected" do
    GET /api/data (24/12/2026). */
-const SCHEMA_VERSION = "schema_2026_12_25_precos_comparacao";
+const SCHEMA_VERSION = "schema_2026_12_27_lojas_nomes";
 
 async function schemaIsCurrent() {
   try {
@@ -327,6 +327,7 @@ export async function migrate({ force = false } = {}) {
     await migrateCategories(client);
     await migrateWallets(client);
     await migrateListTypes(client);
+    await migrateStores(client);
     await runOnce(client, "shopping_qty_v1", backfillShoppingQty);
     await client.query("INSERT INTO app_migrations (id) VALUES ($1) ON CONFLICT DO NOTHING", [SCHEMA_VERSION]);
 
@@ -595,6 +596,55 @@ async function migrateReceipts(client) {
       PRIMARY KEY (user_email, alias_key)
     );
   `);
+}
+
+/* Lojas por filial (receipt-core storeKeyOf): a chave é o CNPJ válido ou
+   "nome:<nome normalizado>". custom_name é o nome que a pessoa deu.
+   cnpj_directory guarda só dado público de empresa (BrasilAPI), sem usuário.
+   product_dismissals: pares que a pessoa disse que NÃO são o mesmo produto. */
+async function migrateStores(client) {
+  await client.query("ALTER TABLE receipts ADD COLUMN IF NOT EXISTS store_key TEXT DEFAULT NULL");
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS stores (
+      user_email  TEXT NOT NULL,
+      key         TEXT NOT NULL,
+      cnpj        TEXT DEFAULT NULL,
+      custom_name TEXT DEFAULT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_email, key)
+    );
+  `);
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS cnpj_directory (
+      cnpj         TEXT PRIMARY KEY,
+      nome_fantasia TEXT DEFAULT NULL,
+      razao_social TEXT DEFAULT NULL,
+      bairro       TEXT DEFAULT NULL,
+      municipio    TEXT DEFAULT NULL,
+      uf           TEXT DEFAULT NULL,
+      found        BOOLEAN NOT NULL DEFAULT true,
+      fetched_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS product_dismissals (
+      user_email TEXT NOT NULL,
+      key_a      TEXT NOT NULL,
+      key_b      TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_email, key_a, key_b)
+    );
+  `);
+  /* Notas antigas: a chave sai do CNPJ (só se for válido) ou do nome lido. */
+  const { rows } = await client.query("SELECT user_email, id, cnpj, store_name FROM receipts WHERE store_key IS NULL");
+  for (const r of rows) {
+    const key = storeKeyOf(r.cnpj, r.store_name);
+    await client.query("UPDATE receipts SET store_key = $3 WHERE user_email = $1 AND id = $2", [r.user_email, r.id, key]);
+    await client.query(
+      "INSERT INTO stores (user_email, key, cnpj) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+      [r.user_email, key, key.startsWith("nome:") ? null : key]
+    );
+  }
 }
 
 async function runOnce(client, id, fn) {
@@ -1032,6 +1082,8 @@ export async function deleteUserData(email) {
     await client.query("DELETE FROM receipt_items WHERE user_email = $1", [u]);
     await client.query("DELETE FROM receipts WHERE user_email = $1", [u]);
     await client.query("DELETE FROM product_links WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM product_dismissals WHERE user_email = $1", [u]);
+    await client.query("DELETE FROM stores WHERE user_email = $1", [u]);
     await client.query("DELETE FROM pairing_codes WHERE lower(email) = $1", [u]);
     await client.query("DELETE FROM users WHERE email = $1", [u]);
     await client.query("COMMIT");
@@ -2619,11 +2671,12 @@ export async function createReceipt(email, id, r, opts) {
     );
     if (dup[0]) throw new DuplicateReceiptError(dup[0].id);
     await client.query(
-      `INSERT INTO receipts (user_email, id, store_name, cnpj, issued_on, issued_time, access_key, discount, total, payment_method, kind, expense_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      `INSERT INTO receipts (user_email, id, store_name, cnpj, issued_on, issued_time, access_key, discount, total, payment_method, kind, expense_id, store_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [u, id, r.storeName, r.cnpj, r.date, r.time, r.accessKey, r.discount, r.total, r.paymentMethod, r.kind,
-        opts.createExpense ? opts.expenseId : null]
+        opts.createExpense ? opts.expenseId : null, r.storeKey]
     );
+    await client.query("INSERT INTO stores (user_email, key, cnpj) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [u, r.storeKey, r.cnpj]);
     for (const it of r.items) {
       await client.query(
         `INSERT INTO receipt_items (user_email, receipt_id, idx, description, name, norm_name, qty, unit, unit_price, total)
@@ -2658,13 +2711,15 @@ export async function createReceipt(email, id, r, opts) {
 export async function getReceipts(email, month) {
   const u = normalizeEmail(email);
   const { rows } = await pool.query(
-    `SELECT id, store_name AS "storeName", cnpj, issued_on AS "date", issued_time AS "time", access_key AS "accessKey",
+    `SELECT id, store_name AS "storeName", store_key AS "storeKey", cnpj, issued_on AS "date", issued_time AS "time", access_key AS "accessKey",
             discount, total, payment_method AS "paymentMethod", kind, expense_id AS "expenseId"
      FROM receipts WHERE user_email = $1 AND issued_on LIKE $2
      ORDER BY issued_on DESC, issued_time DESC NULLS LAST, created_at DESC`,
     [u, `${month}-%`]
   );
   if (!rows.length) return [];
+  const labels = await getStoreLabels(u);
+  for (const r of rows) r.storeLabel = labels.get(r.storeKey) || r.storeName;
   const { rows: items } = await pool.query(
     `SELECT receipt_id AS "receiptId", idx, description, name, qty, unit, unit_price AS "unitPrice", total
      FROM receipt_items WHERE user_email = $1 AND receipt_id = ANY($2::text[]) ORDER BY receipt_id, idx`,
@@ -2703,7 +2758,7 @@ export async function deleteReceipt(email, id) {
 export async function getPriceRows(email, { kind = "", since = "" } = {}) {
   const { rows } = await pool.query(
     `SELECT ri.norm_name AS "normName", ri.name, ri.qty, ri.unit, ri.unit_price AS "unitPrice", ri.total, ri.pieces,
-            ri.receipt_id AS "receiptId", ri.idx, r.kind, r.store_name AS store, r.issued_on AS date
+            ri.receipt_id AS "receiptId", ri.idx, r.kind, r.store_name AS store, r.store_key AS "storeKey", r.issued_on AS date
      FROM receipt_items ri
      JOIN receipts r ON r.user_email = ri.user_email AND r.id = ri.receipt_id
      WHERE ri.user_email = $1 AND ($2 = '' OR r.kind = $2) AND ($3 = '' OR r.issued_on >= $3)
@@ -2712,6 +2767,116 @@ export async function getPriceRows(email, { kind = "", since = "" } = {}) {
     [normalizeEmail(email), kind, since]
   );
   return rows;
+}
+
+/* ---------- lojas ---------- */
+
+/* Lojas com nota da pessoa: chave, CNPJ, nome dado por ela, dados oficiais
+   (cache da BrasilAPI) e o último nome lido numa nota. */
+export async function getStores(email) {
+  const u = normalizeEmail(email);
+  const { rows } = await pool.query(
+    `SELECT s.key, s.cnpj, s.custom_name AS "customName", d.nome_fantasia AS fantasia, d.razao_social AS razao, d.bairro,
+            (SELECT r.store_name FROM receipts r WHERE r.user_email = s.user_email AND r.store_key = s.key
+              ORDER BY r.issued_on DESC, r.created_at DESC LIMIT 1) AS "readName"
+       FROM stores s
+       LEFT JOIN cnpj_directory d ON d.cnpj = s.cnpj AND d.found
+      WHERE s.user_email = $1
+        AND EXISTS (SELECT 1 FROM receipts r WHERE r.user_email = s.user_email AND r.store_key = s.key)`,
+    [u]
+  );
+  const labels = storeLabels(rows);
+  return rows.map((r) => ({ ...r, label: labels.get(r.key) }));
+}
+
+export async function getStoreLabels(email) {
+  return new Map((await getStores(email)).map((s) => [s.key, s.label]));
+}
+
+/* Nome dado pela pessoa (vazio = volta ao oficial/lido). */
+export async function renameStore(email, key, name) {
+  const { rowCount } = await pool.query(
+    "UPDATE stores SET custom_name = $3 WHERE user_email = $1 AND key = $2",
+    [normalizeEmail(email), key, name || null]
+  );
+  if (rowCount === 0) throw new NotFoundError("Loja não encontrada.");
+  return { key, name: name || null };
+}
+
+/* Cache público da BrasilAPI (cnpj-lookup.js). */
+export async function getCnpjCache(cnpj) {
+  const { rows } = await pool.query(
+    `SELECT cnpj, nome_fantasia AS fantasia, razao_social AS razao, bairro, municipio, uf, found, fetched_at AS "fetchedAt"
+       FROM cnpj_directory WHERE cnpj = $1`,
+    [cnpj]
+  );
+  return rows[0] || null;
+}
+export async function saveCnpjCache(c) {
+  await pool.query(
+    `INSERT INTO cnpj_directory (cnpj, nome_fantasia, razao_social, bairro, municipio, uf, found, fetched_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+     ON CONFLICT (cnpj) DO UPDATE SET nome_fantasia = EXCLUDED.nome_fantasia, razao_social = EXCLUDED.razao_social,
+       bairro = EXCLUDED.bairro, municipio = EXCLUDED.municipio, uf = EXCLUDED.uf, found = EXCLUDED.found, fetched_at = now()`,
+    [c.cnpj, c.fantasia || null, c.razao || null, c.bairro || null, c.municipio || null, c.uf || null, c.found !== false]
+  );
+}
+
+/* Nomes já gravados, um por loja e descrição da nota (o mais recente), para
+   sugerir o nome na conferência. */
+export async function getNameHistory(email) {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT ON (r.store_key, i.description) r.store_key AS "storeKey", i.description, i.name
+       FROM receipt_items i JOIN receipts r ON r.user_email = i.user_email AND r.id = i.receipt_id
+      WHERE i.user_email = $1
+      ORDER BY r.store_key, i.description, r.issued_on DESC
+      LIMIT 4000`,
+    [normalizeEmail(email)]
+  );
+  return rows;
+}
+
+/* Corrigir nota salva: loja (nome e CNPJ) e nomes dos itens. Valores, data e
+   o gasto lançado não mudam. `cnpj` já validado (ou null para tirar). */
+export async function updateReceipt(email, id, { storeName, cnpj, items }) {
+  const u = normalizeEmail(email);
+  return inTransaction(async (client) => {
+    await lockUser(client, u);
+    const { rows } = await client.query("SELECT store_name, cnpj FROM receipts WHERE user_email = $1 AND id = $2", [u, id]);
+    if (!rows[0]) throw new NotFoundError("Nota não encontrada.");
+    if (storeName !== undefined || cnpj !== undefined) {
+      const name = storeName ?? rows[0].store_name;
+      const c = cnpj === undefined ? validCnpj(rows[0].cnpj) : cnpj;
+      const key = storeKeyOf(c, name);
+      await client.query(
+        "UPDATE receipts SET store_name = $3, cnpj = $4, store_key = $5 WHERE user_email = $1 AND id = $2",
+        [u, id, name, c, key]
+      );
+      await client.query("INSERT INTO stores (user_email, key, cnpj) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [u, key, c]);
+    }
+    for (const it of items || []) {
+      const { rowCount } = await client.query(
+        "UPDATE receipt_items SET name = $4, norm_name = $5 WHERE user_email = $1 AND receipt_id = $2 AND idx = $3",
+        [u, id, it.idx, it.name, normName(it.name)]
+      );
+      if (rowCount === 0) throw new NotFoundError("Item da nota não encontrado.");
+    }
+    return { id };
+  });
+}
+
+/* "Não são o mesmo produto": o par some do "Possíveis repetidos". */
+export async function getDismissedPairs(email) {
+  const { rows } = await pool.query("SELECT key_a, key_b FROM product_dismissals WHERE user_email = $1", [normalizeEmail(email)]);
+  return new Set(rows.map((r) => pairId(r.key_a, r.key_b)));
+}
+export async function dismissPair(email, a, b) {
+  const [x, y] = a < b ? [a, b] : [b, a];
+  await pool.query(
+    "INSERT INTO product_dismissals (user_email, key_a, key_b) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    [normalizeEmail(email), x, y]
+  );
+  return { a: x, b: y };
 }
 
 export async function getProductLinks(email) {
@@ -2783,9 +2948,11 @@ export async function getInflationRows(email) {
 /* Raio-X: só cabeçalho das notas (loja, tipo, total, data) dos meses pedidos. */
 export async function getReceiptTotals(email, months) {
   const { rows } = await pool.query(
-    `SELECT store_name AS "storeName", kind, total, issued_on AS date
+    `SELECT store_name AS "storeName", store_key AS "storeKey", kind, total, issued_on AS date
      FROM receipts WHERE user_email = $1 AND substr(issued_on, 1, 7) = ANY($2::text[])`,
     [normalizeEmail(email), months]
   );
+  const labels = await getStoreLabels(email);
+  for (const r of rows) r.storeName = labels.get(r.storeKey) || r.storeName;
   return rows;
 }

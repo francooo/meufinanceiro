@@ -2,9 +2,14 @@
    notas fiscais salvas. Cada compra mostra o valor pago, a quantidade da nota
    e, nos itens pesados, as peças que a pessoa informar. Filtros por tipo,
    período e loja; a tag diz onde o produto está mais barato, e produtos com
-   nomes diferentes podem ser juntados à mão (regras em server/receipt-core). */
+   nomes diferentes podem ser juntados à mão (regras em server/receipt-core).
+
+   "Possíveis repetidos" lista pares de nomes parecidos: Juntar usa a mesma
+   junção manual; "Não são iguais" esconde o par de vez. Com uma loja filtrada,
+   "Renomear loja" dá a ela o nome que a pessoa quiser. */
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, Link2, Store, TrendingDown, TrendingUp, Tags, Trophy, Unlink } from "lucide-react";
+import { ChevronDown, Copy, Link2, Pencil, Store, TrendingDown, TrendingUp, Tags, Trophy, Unlink } from "lucide-react";
+import { Field, Modal, ModalFooter, TextInput } from "../ui/form.jsx";
 import { EmptyState, IconBubble, PageHeader, Panel, PanelTitle, SelectMenu, Switch, Toast } from "../ui/core.jsx";
 import { fmt, formatDateBR, monthLabel } from "../lib/format.js";
 import { cheapestTag, purchaseLine, receiptsApi } from "../lib/receipts.js";
@@ -157,6 +162,61 @@ function ProductRow({ p, products, open, store, onToggle, onPieces, onJoin, onUn
   );
 }
 
+function Duplicates({ reloadKey, onJoin, onDismiss }) {
+  const [pairs, setPairs] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    receiptsApi
+      .duplicates()
+      .then((p) => alive && (setPairs(p), setError("")))
+      .catch((err) => alive && setError(err.message));
+    return () => {
+      alive = false;
+    };
+  }, [reloadKey]);
+  if (error) return <p className="mb-3 text-[14px] text-coral">Possíveis repetidos: {error}</p>;
+  if (!pairs?.length) return null;
+  return (
+    <Panel className="mb-4">
+      <p className="flex items-center gap-2 text-[15px] font-semibold text-ink"><Copy size={18} className="text-gold" /> Possíveis repetidos</p>
+      <p className="text-[13px] text-muted mb-1">Nomes parecidos podem ser o mesmo produto lido de jeitos diferentes.</p>
+      {pairs.slice(0, 5).map((p) => (
+        <div key={p.a.key + "|" + p.b.key} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line first:border-t-0 py-2 text-[14px]">
+          <span className="flex-1 min-w-[200px] text-ink">{p.a.name} <span className="text-muted">·</span> {p.b.name}</span>
+          <button type="button" onClick={() => onJoin(p.a, p.b)} className="font-semibold text-positive hover:underline">Juntar</button>
+          <button type="button" onClick={() => onDismiss(p)} className="font-semibold text-muted hover:underline">Não são iguais</button>
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
+function RenameStoreModal({ label, onClose, onSave }) {
+  const [name, setName] = useState(label);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(name.trim());
+    } catch (err) {
+      setError(err.message || "Falha ao renomear a loja.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal title="Renomear loja" subtitle="O nome vale para todas as notas desta loja." onClose={onClose} size="sm" footer={<ModalFooter onCancel={onClose} onSubmit={save} disabled={saving} submitLabel={saving ? "Salvando…" : "Salvar"} />}>
+      <Field label="Nome da loja" hint="Deixe em branco para voltar ao nome oficial." error={error || undefined}>
+        <TextInput icon={Store} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus />
+      </Field>
+    </Modal>
+  );
+}
+
 export default function Precos() {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState("");
@@ -169,6 +229,7 @@ export default function Precos() {
   const [reloadKey, setReloadKey] = useState(0);
   const [toast, setToast] = useState(null);
   const [actionError, setActionError] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
   /* Busca no servidor com uma pequena espera: não faz uma chamada por tecla. */
@@ -218,6 +279,24 @@ export default function Precos() {
       setActionError(err.message);
     }
   }
+  async function dismiss(pair) {
+    setActionError("");
+    try {
+      await receiptsApi.dismissDuplicate(pair.a.key, pair.b.key);
+      reload();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
+  /* A loja filtrada é um nome exibido; renomeia toda loja que aparece com ele. */
+  async function renameFiltered(name) {
+    const keys = (await receiptsApi.stores()).filter((s) => s.label === store).map((s) => s.key);
+    if (!keys.length) throw new Error("Loja não encontrada. Recarregue a página.");
+    for (const key of keys) await receiptsApi.renameStore(key, name);
+    setRenaming(false);
+    setStore("");
+    reload();
+  }
   async function unlink(aliasKey) {
     setActionError("");
     try {
@@ -255,8 +334,14 @@ export default function Precos() {
           active={Boolean(store)}
         />
         <span className="ml-1"><Switch checked={compared} onChange={setCompared} label="Só com comparação" /></span>
+        {store && (
+          <button type="button" onClick={() => setRenaming(true)} className="ml-1 inline-flex items-center gap-1.5 text-[14px] font-semibold text-positive hover:underline">
+            <Pencil size={14} /> Renomear loja
+          </button>
+        )}
       </div>
       {actionError && <p className="mb-3 text-[14px] text-coral">{actionError}</p>}
+      {!filtered && <Duplicates reloadKey={reloadKey} onJoin={join} onDismiss={dismiss} />}
       {ranking.length >= 2 && ranking[0].wins > 0 && (
         <Panel className="mb-4">
           <p className="flex items-center gap-2 text-[15px] font-semibold text-ink">
@@ -296,6 +381,7 @@ export default function Precos() {
           ))
         )}
       </Panel>
+      {renaming && <RenameStoreModal label={store} onClose={() => setRenaming(false)} onSave={renameFiltered} />}
       {toast && <Toast message={toast.message} actionLabel="Desfazer" onAction={undoToast} onClose={() => setToast(null)} />}
     </div>
   );

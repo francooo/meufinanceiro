@@ -660,3 +660,24 @@ test("categoria da nota e do Finalizar compra: Mercado em Alimentação, pelo id
     setCategoryRegistry(null);
   }
 });
+
+import { cnpjDigits, formatCnpj, renamedItems } from "../src/core/receipts.js";
+
+test("formatCnpj aplica a máscara enquanto digita e cnpjDigits limpa", () => {
+  assert.equal(formatCnpj("12"), "12");
+  assert.equal(formatCnpj("12345"), "12.345");
+  assert.equal(formatCnpj("123456789"), "12.345.678/9");
+  assert.equal(formatCnpj("12345678000195"), "12.345.678/0001-95");
+  assert.equal(formatCnpj("12.345.678/0001-95999"), "12.345.678/0001-95");
+  assert.equal(cnpjDigits("12.345.678/0001-95"), "12345678000195");
+  assert.equal(formatCnpj(""), "");
+});
+
+test("renamedItems manda só os nomes mudados e acusa nome vazio", () => {
+  const items = [
+    { idx: 0, name: "Leite Integral 1L", description: "LEITE INT 1L" },
+    { idx: 1, name: "Arroz 5kg", description: "ARROZ" },
+  ];
+  assert.deepEqual(renamedItems(items, { 0: "Leite Integral 1L", 1: " Arroz Tipo 1 5kg " }), { items: [{ idx: 1, name: "Arroz Tipo 1 5kg" }], blank: false });
+  assert.equal(renamedItems(items, { 0: "  ", 1: "Arroz 5kg" }).blank, true);
+});

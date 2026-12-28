@@ -3,11 +3,14 @@
    ReceiptReviewSheet e grava. A foto não é guardada em lugar nenhum.
 
    Gravar e apagar passam pelo HomeScreen (onSave/onDelete): com gasto, o
-   servidor cria/apaga o gasto e o mês aberto precisa ser recarregado. */
+   servidor cria/apaga o gasto e o mês aberto precisa ser recarregado.
+
+   Corrigir (lápis) muda só loja, CNPJ e nomes dos itens, direto pela API:
+   o gasto e os valores não mudam, então o mês não precisa recarregar. */
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Modal, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Camera, Images, ReceiptText, Trash2, X } from "lucide-react-native";
+import { Camera, Images, Pencil, ReceiptText, Trash2, X } from "lucide-react-native";
 import { Button, EmptyState, IconButton, Panel } from "../ui/kit";
 import { STROKE } from "../ui/icons";
 import { NUM, useTheme } from "../ui/theme";
@@ -15,6 +18,7 @@ import { fmt, formatDateBR, monthLabel } from "../core/format";
 import { store as api } from "../api/store";
 import { pickPhotos } from "../api/photo";
 import ReceiptReviewSheet from "../modals/ReceiptReviewSheet";
+import ReceiptFixSheet from "../modals/ReceiptFixSheet";
 import { MAX_RECEIPT_PHOTOS, savedMessage } from "../core/receipts";
 
 /* Câmera: uma foto por vez; depois de cada uma, pergunta se a nota continua. */
@@ -34,6 +38,7 @@ export default function ReceiptsScreen({ visible, month, shopItems, paymentMetho
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState("");
   const [proposal, setProposal] = useState(null);
+  const [fixing, setFixing] = useState(null);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -144,13 +149,14 @@ export default function ReceiptsScreen({ visible, month, shopItems, paymentMetho
               {receipts.map((r, i) => (
                 <View key={r.id} className={"flex-row items-center gap-3 py-3 " + (i > 0 ? "border-t border-line" : "")}>
                   <View className="flex-1 min-w-0">
-                    <Text className="font-brand-semibold text-[15px] text-ink" numberOfLines={1}>{r.storeName}</Text>
+                    <Text className="font-brand-semibold text-[15px] text-ink" numberOfLines={1}>{r.storeLabel || r.storeName}</Text>
                     <Text className="font-brand text-[13px] text-muted" numberOfLines={1}>
                       {formatDateBR(r.date)} · {r.items?.length || 0} itens{r.kind === "farmacia" ? " · farmácia" : ""}
                       {r.expenseId ? " · lançada como gasto" : ""}
                     </Text>
                   </View>
                   <Text className="font-display text-[16px] text-heading" style={NUM}>{fmt(r.total)}</Text>
+                  <IconButton icon={Pencil} label={`Corrigir a nota de ${r.storeLabel || r.storeName}`} onPress={() => setFixing(r)} />
                   <IconButton icon={Trash2} label={`Apagar a nota de ${r.storeName}`} onPress={() => confirmDelete(r)} />
                 </View>
               ))}
@@ -169,6 +175,19 @@ export default function ReceiptsScreen({ visible, month, shopItems, paymentMetho
             const out = await onSave(body);
             setProposal(null);
             Alert.alert("Nota salva", savedMessage(body, out, month));
+            await load();
+          }}
+        />
+      ) : null}
+
+      {fixing ? (
+        <ReceiptFixSheet
+          receipt={fixing}
+          onClose={() => setFixing(null)}
+          onLookup={api.cnpjLookup}
+          onSave={async (patch) => {
+            await api.updateReceipt(fixing.id, patch);
+            setFixing(null);
             await load();
           }}
         />

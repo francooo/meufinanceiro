@@ -3,9 +3,13 @@
    com o total impresso; se não bater, o aviso fica vermelho e pede revisão.
 
    Os ids da nota e do gasto nascem quando a tela abre e ficam nela: clicar em
-   Salvar de novo depois de uma falha não grava duas vezes. */
+   Salvar de novo depois de uma falha não grava duas vezes.
+
+   O servidor confere CNPJ, chave de acesso e data (avisos junto do campo),
+   sugere o nome oficial da loja ou uma loja parecida que a pessoa já tem, e
+   por item o nome que ela já usou (espelho de ReceiptReviewSheet do app). */
 import { useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Plus, Store, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Plus, Sparkles, Store, Trash2 } from "lucide-react";
 import { Button, Checkbox } from "../ui/core.jsx";
 import { DateInput, Field, Modal, ModalFooter, MoneyInput, TextInput } from "../ui/form.jsx";
 import { amountToInput, fmt, monthLabel, parseAmount, uid } from "../lib/format.js";
@@ -24,13 +28,45 @@ function guessPayment(printed, methods) {
   return methods.find((m) => p.includes(m.toLowerCase()) || m.toLowerCase().includes(p)) || "";
 }
 
+function Warn({ children }) {
+  return (
+    <p className="mt-1.5 flex items-start gap-2 rounded-lg bg-tint-gold px-3 py-2 text-[13px] text-ink">
+      <AlertTriangle size={15} className="text-gold mt-0.5 shrink-0" />
+      <span>{children}</span>
+    </p>
+  );
+}
+function Suggest({ text, action, onClick, className = "" }) {
+  return (
+    <p className={"mt-1.5 flex items-center gap-2 rounded-lg bg-tint-green px-3 py-2 text-[13px] text-ink " + className}>
+      <Sparkles size={15} className="text-positive shrink-0" />
+      <span className="flex-1 min-w-0">{text}</span>
+      <button type="button" onClick={onClick} className="font-semibold text-positive hover:underline">{action}</button>
+    </p>
+  );
+}
+
 export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods, onClose, onSaved }) {
   const [ids] = useState(() => ({ receipt: uid(), expense: uid() }));
-  const [store, setStore] = useState(proposal.store?.name || "");
+  const [store, setStore] = useState(proposal.store?.label || proposal.store?.name || "");
+  const [cnpj, setCnpj] = useState(proposal.store?.cnpj || null);
+  const warns = (fields) => (proposal.warnings || []).filter((w) => fields.includes(w.field));
+  const official = proposal.store?.official;
+  const storeSuggestion = proposal.store?.suggestion;
   const [date, setDate] = useState(proposal.date || "");
   const [time] = useState(proposal.time || null);
   const [rows, setRows] = useState(() =>
-    proposal.items.map((it) => ({ key: uid(), description: it.description, name: it.name, qty: qtyInput(it.qty), unit: it.unit, total: toInput(it.total), doubtful: it.doubtful }))
+    proposal.items.map((it) => ({
+      key: uid(),
+      description: it.description,
+      name: it.suggestion?.sameCode ? it.suggestion.name : it.name,
+      readName: it.name,
+      suggestion: it.suggestion || null,
+      qty: qtyInput(it.qty),
+      unit: it.unit,
+      total: toInput(it.total),
+      doubtful: it.doubtful,
+    }))
   );
   const [discount, setDiscount] = useState(toInput(proposal.discount || 0));
   const [total, setTotal] = useState(toInput(proposal.total));
@@ -79,7 +115,7 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
     try {
       const out = await receiptsApi.save({
         id: ids.receipt,
-        store: { name: store.trim(), cnpj: proposal.store?.cnpj || null },
+        store: { name: store.trim(), cnpj: cnpj || null },
         date,
         time,
         accessKey: proposal.accessKey || null,
@@ -138,9 +174,22 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
       <div className="grid gap-4 sm:grid-cols-[1fr_200px]">
         <Field label="Loja">
           <TextInput icon={Store} value={store} onChange={(e) => setStore(e.target.value)} maxLength={120} placeholder="Nome do mercado ou farmácia" />
+          {official && official !== store && <Suggest text={`Nome oficial pelo CNPJ: ${official}`} action="Usar" onClick={() => setStore(official)} />}
+          {storeSuggestion && store !== storeSuggestion.name && store !== storeSuggestion.label && (
+            <Suggest
+              text={`É a loja ${storeSuggestion.label}, que você já tem?`}
+              action="Sim"
+              onClick={() => {
+                setStore(storeSuggestion.name);
+                setCnpj(storeSuggestion.cnpj);
+              }}
+            />
+          )}
+          {warns(["store", "cnpj", "accessKey"]).map((w, i) => <Warn key={i}>{w.message}</Warn>)}
         </Field>
         <Field label="Data da compra" error={/^\d{4}-\d{2}-\d{2}$/.test(date) ? undefined : "Informe a data."}>
           <DateInput value={date} onChange={setDate} />
+          {warns(["date"]).map((w, i) => <Warn key={i}>{w.message}</Warn>)}
         </Field>
       </div>
 
@@ -172,6 +221,11 @@ export default function ReceiptReviewModal({ proposal, shopItems, paymentMethods
                 <button type="button" onClick={() => setRows((prev) => prev.filter((x) => x.key !== r.key))} aria-label={`Remover ${r.name}`} className="h-10 w-10 flex items-center justify-center text-muted hover:text-coral">
                   <Trash2 size={17} />
                 </button>
+                {r.suggestion?.sameCode && r.name === r.suggestion.name && r.readName !== r.suggestion.name ? (
+                  <Suggest className="basis-full" text="Nome que você já usou nesta loja." action="Usar o lido" onClick={() => setRow(r.key, { name: r.readName })} />
+                ) : r.suggestion && !r.suggestion.sameCode && r.name !== r.suggestion.name ? (
+                  <Suggest className="basis-full" text={`Parece com: ${r.suggestion.name}`} action="Usar" onClick={() => setRow(r.key, { name: r.suggestion.name })} />
+                ) : null}
                 {(r.doubtful || r.description !== r.name) && (
                   <p className="basis-full text-[12px] text-muted">
                     {r.doubtful && <span className="text-gold font-medium">Confira este item · </span>}
