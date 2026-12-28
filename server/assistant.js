@@ -26,6 +26,7 @@ import {
   rateLimitMessage, runChat, systemPrompt,
 } from "./assistant-core.js";
 import { PARSE_SYSTEM, PARSE_TOOL, parsedItemsFromMessage } from "./shopping-core.js";
+import { enrichProposal, todayBR } from "./receipt-enrich.js";
 import { MAX_RECEIPT_IMAGES, RECEIPT_SYSTEM, TAG_SYSTEM, extractJson, sanitizeReceipt, sanitizeTag } from "./receipt-core.js";
 
 const GROQ_URL = "https://api.groq.com/openai/v1";
@@ -301,7 +302,7 @@ export function registerAssistantRoutes(app, { requireAuth }) {
           }),
         });
         const raw = extractJson(completion?.choices?.[0]?.message?.content);
-        const receipt = raw ? sanitizeReceipt(raw) : null;
+        const receipt = raw ? sanitizeReceipt(raw, todayBR()) : null;
         /* Só contagens: nem conteúdo da nota nem e-mail vão para o log. */
         console.info("receipt read", JSON.stringify({
           model: VISION_MODEL, photos: files.length, bytes: files.reduce((s, f) => s + f.buffer.length, 0),
@@ -311,7 +312,7 @@ export function registerAssistantRoutes(app, { requireAuth }) {
         if (!receipt || receipt.items.length === 0) {
           return res.status(422).json({ error: "Não consegui ler os itens dessa foto. Tente com mais luz, a nota esticada e o texto inteiro no quadro." });
         }
-        res.json({ receipt });
+        res.json({ receipt: await enrichProposal(req.userEmail, receipt) });
       } catch (err) {
         send(res, err, "POST /api/receipts/read");
       }

@@ -2,11 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  sanitizeReceipt, extractJson, stripCpf, checkTotals, receiptProblem, receiptRows, buildPriceHistory, productMatchKey, resolveKey, linkMap, storeRanking, priceReport,
+  sanitizeReceipt, extractJson, stripCpf, checkTotals, receiptProblem, receiptRows, buildPriceHistory, validCnpj, parseAccessKey, checkReceiptIds, storeKeyOf, storeLabels, productSimilarity, suggestNames, suggestStore, duplicatePairs, productMatchKey, resolveKey, linkMap, storeRanking, priceReport,
   matchListItems, normalizeProductName,
 } from "../receipt-core.js";
 
-const KEY = "35241212345678000190650010000123451000123456";
+const KEY = "35241212345678000195650010000123451000123458";
 
 test("extrai o JSON mesmo embrulhado em texto ou raciocínio", () => {
   assert.deepEqual(extractJson('```json\n{"total": 10}\n```'), { total: 10 });
@@ -18,7 +18,7 @@ test("extrai o JSON mesmo embrulhado em texto ou raciocínio", () => {
 
 test("nota lida: campos limpos, soma confere com o total", () => {
   const r = sanitizeReceipt({
-    store: { name: "Supermercado Bom Preço", cnpj: "12.345.678/0001-90" },
+    store: { name: "Supermercado Bom Preço", cnpj: "12.345.678/0001-95" },
     date: "2026-12-20",
     time: "18:42",
     accessKey: KEY.replace(/(\d{4})/g, "$1 "),
@@ -33,7 +33,7 @@ test("nota lida: campos limpos, soma confere com o total", () => {
     extra: "ignorado",
   });
   assert.equal(r.store.name, "Supermercado Bom Preço");
-  assert.equal(r.store.cnpj, "12345678000190");
+  assert.equal(r.store.cnpj, "12345678000195");
   assert.equal(r.accessKey, KEY);
   assert.equal(r.items.length, 2, "linha sem nome cai fora");
   assert.equal(r.items[0].unit, "un");
@@ -225,4 +225,80 @@ test("etiqueta: preço obrigatório, kg para pesados, embalagem opcional", () =>
   assert.equal(sanitizeTag({ name: "Picanha", price: 79.9, unit: "KG" }).unit, "kg");
   assert.equal(sanitizeTag({ price: null }), null);
   assert.equal(sanitizeTag({ price: 0 }), null);
+});
+
+test("CNPJ e chave de acesso: dígitos verificadores, CNPJ e mês da chave", () => {
+  assert.equal(validCnpj("93.015.006/0001-13"), "93015006000113");
+  assert.equal(validCnpj("00000000000000"), null);
+  assert.equal(validCnpj("93015006000114"), null);
+  assert.equal(validCnpj("123"), null);
+  const k = parseAccessKey(KEY);
+  assert.equal(k.cnpj, "12345678000195");
+  assert.equal(k.yymm, "2412");
+  assert.equal(parseAccessKey(KEY.slice(0, 43) + "0"), null);
+});
+
+test("conferência: CNPJ da chave vence, mês diferente e data no futuro viram aviso", () => {
+  const ok = checkReceiptIds({ cnpj: "12345678000195", accessKey: KEY, date: "2024-12-20" }, "2026-12-27");
+  assert.equal(ok.cnpj, "12345678000195");
+  assert.deepEqual(ok.warnings, []);
+  const fixed = checkReceiptIds({ cnpj: "12345678000100", accessKey: KEY, date: "2027-01-20" }, "2026-12-27");
+  assert.equal(fixed.cnpj, "12345678000195", "CNPJ lido errado, o da chave entra");
+  assert.deepEqual(fixed.warnings.map((w) => w.field), ["cnpj", "date", "date"]);
+  assert.equal(fixed.suggestedMonth, "2024-12");
+  const noKey = checkReceiptIds({ cnpj: "00000000000000", accessKey: "", date: "2026-12-24" }, "2026-12-27");
+  assert.equal(noKey.cnpj, null);
+  assert.deepEqual(noKey.warnings.map((w) => w.field), ["cnpj"]);
+});
+
+test("lojas: chave por CNPJ ou nome, nome exibido com bairro quando repete", () => {
+  assert.equal(storeKeyOf("93015006000113", "x"), "93015006000113");
+  assert.equal(storeKeyOf("00000000000000", "Zafferi Comércio"), "nome:zafferi comercio");
+  const labels = storeLabels([
+    { key: "a", fantasia: "ZAFFARI", bairro: "BELA VISTA" },
+    { key: "b", fantasia: "ZAFFARI", bairro: "CENTRO" },
+    { key: "c", razao: "CASA LANG COMERCIO DE ALIMENTOS LTDA" },
+    { key: "d", customName: "Mercadinho", fantasia: "X" },
+    { key: "e", readName: "MERCADO Y" },
+  ]);
+  assert.deepEqual([...labels.values()], ["Zaffari · Bela Vista", "Zaffari · Centro", "Casa Lang Comercio de Alimentos Ltda", "Mercadinho", "MERCADO Y"]);
+});
+
+test("nomes parecidos: erro de leitura e abreviação sim; tamanho diferente nunca", () => {
+  assert.ok(productSimilarity("Leite Integral Leittiss 1L", "Leite Uht Leitis Int 2.1ac 1l") >= 0.72);
+  assert.equal(productSimilarity("Leite 1 L", "Leite 2 L"), 0);
+  assert.ok(productSimilarity("Leite Integral Italac 1L", "Leite Desnatado Italac 1L") < 0.72);
+  assert.ok(productSimilarity("Leite", "Leite Condensado") < 0.6);
+  const hist = [
+    { storeKey: "s1", description: "LEITE INT LEITISS INT 2 LAC 1L", name: "Leite Integral Leittiss 1L" },
+    { storeKey: "s1", description: "CAFE PILAO 500G", name: "Café Pilão 500g" },
+  ];
+  const [same, similar, none] = suggestNames([
+    { description: "LEITE INT LEITISS INT 2 LAC 1L", name: "Leite Int Leitiss" },
+    { description: "XYZ", name: "Leite Uht Leitis Int 2.1ac 1l" },
+    { description: "ARROZ", name: "Arroz" },
+  ], hist, "s1");
+  assert.deepEqual(same, { name: "Leite Integral Leittiss 1L", score: 1, sameCode: true });
+  assert.equal(similar.sameCode, false);
+  assert.equal(similar.name, "Leite Integral Leittiss 1L");
+  assert.equal(none, null);
+  assert.equal(suggestNames([{ description: "LEITE INT LEITISS INT 2 LAC 1L", name: "Leite Integral Leittiss 1L" }], hist, "s1")[0], null, "já é o mesmo nome");
+});
+
+test("loja parecida e pares de repetidos", () => {
+  const s = suggestStore("ZAFFERI COMERCIO E INDUSTRIA", [
+    { key: "93015006000113", label: "Zaffari", readName: "COMPANHIA ZAFFARI COMERCIO E INDUSTRIA" },
+    { key: "nome:casa lang", label: "Casa Lang", readName: "CASA LANG" },
+  ]);
+  assert.equal(s.key, "93015006000113");
+  assert.equal(suggestStore("Padaria Nova", [{ key: "x", label: "Zaffari", readName: "ZAFFARI" }]), null);
+  const products = [
+    { key: "a", name: "Leite Integral Leittiss 1L", unit: "un" },
+    { key: "b", name: "Leite Uht Leitis Int 2.1ac 1l", unit: "un" },
+    { key: "c", name: "Banana", unit: "kg" },
+  ];
+  const pairs = duplicatePairs(products, new Set());
+  assert.equal(pairs.length, 1);
+  assert.deepEqual([pairs[0].a.key, pairs[0].b.key], ["a", "b"]);
+  assert.equal(duplicatePairs(products, new Set(["a|b"])).length, 0);
 });

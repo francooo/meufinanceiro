@@ -1,13 +1,16 @@
 /* Mercado › Notas fiscais (fase 2): tirar/escolher a foto da nota, conferir
    o que a IA leu e salvar. A nota vira gasto do mês da compra; os itens
-   alimentam o histórico de preços. A foto não é guardada. */
+   alimentam o histórico de preços. A foto não é guardada.
+
+   Corrigir muda só loja, CNPJ e nomes dos itens (o gasto não muda). */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, ChevronDown, Loader2, ReceiptText, Trash2 } from "lucide-react";
+import { Camera, ChevronDown, Loader2, Pencil, ReceiptText, Trash2 } from "lucide-react";
 import { ActionMenu, Button, EmptyState, IconBubble, PageHeader, Panel, PanelTitle } from "../ui/core.jsx";
 import { ConfirmDialog } from "../ui/form.jsx";
 import { fmt, formatDateBR, monthLabel } from "../lib/format.js";
 import { MAX_PHOTOS, receiptsApi } from "../lib/receipts.js";
 import ReceiptReviewModal from "../modals/receipt.jsx";
+import ReceiptFixModal from "../modals/receiptFix.jsx";
 
 export default function Notas({ month, shopItems, paymentMethods, showToast, onChanged }) {
   const inputRef = useRef(null);
@@ -18,6 +21,7 @@ export default function Notas({ month, shopItems, paymentMethods, showToast, onC
   const [proposal, setProposal] = useState(null);
   const [open, setOpen] = useState(null);
   const [confirming, setConfirming] = useState(null);
+  const [fixing, setFixing] = useState(null);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -100,7 +104,7 @@ export default function Notas({ month, shopItems, paymentMethods, showToast, onC
               <div className="flex items-center gap-3 sm:gap-4 py-3.5">
                 <IconBubble icon={ReceiptText} tone={r.kind === "farmacia" ? "coral" : "green"} />
                 <button type="button" onClick={() => setOpen(open === r.id ? null : r.id)} aria-expanded={open === r.id} className="min-w-0 flex-1 text-left">
-                  <p className="text-[15px] sm:text-[16px] text-ink truncate">{r.storeName}</p>
+                  <p className="text-[15px] sm:text-[16px] text-ink truncate">{r.storeLabel || r.storeName}</p>
                   <p className="text-[13px] text-muted">
                     {formatDateBR(r.date)}{r.time ? ` às ${r.time}` : ""} · {r.items.length} {r.items.length === 1 ? "item" : "itens"}
                     {r.expenseId ? " · lançada em Gastos" : ""}
@@ -108,7 +112,7 @@ export default function Notas({ month, shopItems, paymentMethods, showToast, onC
                 </button>
                 <span className="font-display text-[17px] tabular-nums text-ink">{fmt(r.total)}</span>
                 <ChevronDown size={18} className={"text-muted transition-transform " + (open === r.id ? "" : "-rotate-90")} />
-                <ActionMenu items={[{ label: r.expenseId ? "Desfazer nota e gasto" : "Apagar nota", icon: Trash2, danger: true, onClick: () => setConfirming(r) }]} />
+                <ActionMenu items={[{ label: "Corrigir loja e nomes", icon: Pencil, onClick: () => setFixing(r) }, { label: r.expenseId ? "Desfazer nota e gasto" : "Apagar nota", icon: Trash2, danger: true, onClick: () => setConfirming(r) }]} />
               </div>
               {open === r.id && (
                 <div className="mb-3 ml-14 rounded-xl bg-surface-2 px-4 py-2">
@@ -140,6 +144,17 @@ export default function Notas({ month, shopItems, paymentMethods, showToast, onC
               null
             );
             await onChanged({ month: out.month, expense: info.createExpense });
+            await load();
+          }}
+        />
+      )}
+      {fixing && (
+        <ReceiptFixModal
+          receipt={fixing}
+          onClose={() => setFixing(null)}
+          onSaved={async (store) => {
+            setFixing(null);
+            showToast(`Nota de ${store} corrigida`, null);
             await load();
           }}
         />

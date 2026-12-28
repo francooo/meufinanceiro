@@ -67,6 +67,13 @@ export const receiptsApi = {
   remove: (id) => api(`/api/receipts/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /* { products, stores, ranking }. Filtros: q, kind, period, store, compared. */
   prices: (f = {}) => api(`/api/prices?${priceQuery(f)}`),
+  /* Corrigir nota salva (loja, CNPJ, nomes dos itens), lojas e repetidos. */
+  updateReceipt: (id, patch) => api(`/api/receipts/${encodeURIComponent(id)}`, { method: "PATCH", body: patch }),
+  stores: async () => (await api("/api/stores")).stores || [],
+  renameStore: (key, name) => api(`/api/stores/${encodeURIComponent(key)}`, { method: "PUT", body: { name } }),
+  cnpjLookup: (cnpj) => api(`/api/cnpj/${encodeURIComponent(String(cnpj).replace(/\D/g, ""))}`),
+  duplicates: async () => (await api("/api/prices/duplicates")).pairs || [],
+  dismissDuplicate: (a, b) => api("/api/prices/duplicates/dismiss", { method: "POST", body: { a, b } }),
   setPieces: (receiptId, idx, pieces) => api(`/api/receipts/${encodeURIComponent(receiptId)}/items/${idx}`, { method: "PATCH", body: { pieces } }),
   linkProducts: (aliasKey, targetKey) => api("/api/prices/links", { method: "POST", body: { aliasKey, targetKey } }),
   unlinkProduct: (aliasKey) => api(`/api/prices/links/${encodeURIComponent(aliasKey)}`, { method: "DELETE" }),
@@ -145,4 +152,24 @@ export function matchListItems(receiptItems, listItems) {
     if (lines.some((line) => words.every((w) => line.includes(` ${w}`)))) out.push(li.id);
   }
   return out;
+}
+
+/* CNPJ digitado: só os dígitos, e a máscara 00.000.000/0000-00 enquanto digita. */
+export const cnpjDigits = (s) => String(s || "").replace(/\D/g, "").slice(0, 14);
+export function formatCnpj(s) {
+  const d = cnpjDigits(s);
+  return [d.slice(0, 2), d.slice(2, 5), d.slice(5, 8)].filter(Boolean).join(".") + (d.length > 8 ? "/" + d.slice(8, 12) : "") + (d.length > 12 ? "-" + d.slice(12) : "");
+}
+
+/* Itens cujo nome mudou na correção de uma nota salva: [{ idx, name }].
+   blank = algum item ficou sem nome (a correção não pode ser salva). */
+export function renamedItems(items, names) {
+  const out = [];
+  let blank = false;
+  for (const it of items || []) {
+    const now = String(names[it.idx] ?? "").trim();
+    if (!now) blank = true;
+    else if (now !== (it.name || it.description || "")) out.push({ idx: it.idx, name: now });
+  }
+  return { items: out, blank };
 }

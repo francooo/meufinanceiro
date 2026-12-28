@@ -216,6 +216,13 @@ export const store = {
   deleteReceipt: (id) => request(`/api/receipts/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /* { products, stores, ranking }. Filtros: q, kind, period, store, compared. */
   prices: (f = {}) => request(`/api/prices?${priceQuery(f)}`),
+  /* Corrigir nota salva (loja, CNPJ, nomes dos itens), lojas e repetidos. */
+  updateReceipt: (id, patch) => request(`/api/receipts/${encodeURIComponent(id)}`, { method: "PATCH", body: patch }),
+  stores: async () => (await request("/api/stores")).stores || [],
+  renameStore: (key, name) => request(`/api/stores/${encodeURIComponent(key)}`, { method: "PUT", body: { name } }),
+  cnpjLookup: (cnpj) => request(`/api/cnpj/${encodeURIComponent(String(cnpj).replace(/\D/g, ""))}`),
+  duplicates: async () => (await request("/api/prices/duplicates")).pairs || [],
+  dismissDuplicate: (a, b) => request("/api/prices/duplicates/dismiss", { method: "POST", body: { a, b } }),
   setPieces: (receiptId, idx, pieces) => request(`/api/receipts/${encodeURIComponent(receiptId)}/items/${idx}`, { method: "PATCH", body: { pieces } }),
   linkProducts: (aliasKey, targetKey) => request("/api/prices/links", { method: "POST", body: { aliasKey, targetKey } }),
   unlinkProduct: (aliasKey) => request(`/api/prices/links/${encodeURIComponent(aliasKey)}`, { method: "DELETE" }),
