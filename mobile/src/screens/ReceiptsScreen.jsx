@@ -185,6 +185,7 @@ export default function ReceiptsScreen({ visible, month, shopItems, paymentMetho
           receipt={fixing}
           onClose={() => setFixing(null)}
           onLookup={api.cnpjLookup}
+          onSuggest={() => api.receiptSuggestions(fixing.id)}
           onSave={async (patch) => {
             await api.updateReceipt(fixing.id, patch);
             setFixing(null);

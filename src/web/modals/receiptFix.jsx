@@ -1,10 +1,11 @@
 /* Corrigir uma nota já salva: nome da loja, CNPJ e nomes dos itens (espelho
    de ReceiptFixSheet do app). Valores, data e o gasto lançado não mudam aqui. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Search, Store } from "lucide-react";
 import { Button } from "../ui/core.jsx";
 import { Field, Modal, ModalFooter, TextInput } from "../ui/form.jsx";
 import { cnpjDigits, formatCnpj, receiptsApi, renamedItems } from "../lib/receipts.js";
+import { Suggest } from "./receipt.jsx";
 
 export default function ReceiptFixModal({ receipt, onClose, onSaved }) {
   const [store, setStore] = useState(receipt.storeName || "");
@@ -14,6 +15,21 @@ export default function ReceiptFixModal({ receipt, onClose, onSaved }) {
   const [looking, setLooking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [suggestions, setSuggestions] = useState({});
+  const [suggestError, setSuggestError] = useState("");
+
+  /* Sugestões de nome: só ajudam. Se falharem, a correção continua e a falha
+     aparece numa linha discreta. */
+  useEffect(() => {
+    let alive = true;
+    receiptsApi
+      .receiptSuggestions(receipt.id)
+      .then((out) => alive && setSuggestions(Object.fromEntries((out?.items || []).map((s) => [s.idx, s]))))
+      .catch((err) => alive && setSuggestError(err.message || "Não foi possível buscar sugestões de nomes agora."));
+    return () => {
+      alive = false;
+    };
+  }, [receipt.id]);
 
   const digits = cnpjDigits(cnpj);
   const cnpjBad = digits.length > 0 && digits.length !== 14;
@@ -83,6 +99,7 @@ export default function ReceiptFixModal({ receipt, onClose, onSaved }) {
         )}
         <div>
           <p className="text-[14px] font-medium text-ink mb-2">Itens ({(receipt.items || []).length})</p>
+          {suggestError && <p className="mb-2 text-[12px] text-muted">{suggestError}</p>}
           <div className="rounded-xl border border-line divide-y divide-line">
             {(receipt.items || []).map((it) => (
               <div key={it.idx} className="px-3 py-2.5">
@@ -93,6 +110,13 @@ export default function ReceiptFixModal({ receipt, onClose, onSaved }) {
                   className={"w-full h-10 rounded-lg border bg-surface px-3 text-[14px] text-ink " + ((names[it.idx] || "").trim() ? "border-line" : "border-coral")}
                 />
                 {it.description && it.description !== names[it.idx] && <p className="mt-1 text-[12px] text-muted">Na nota: {it.description}</p>}
+                {suggestions[it.idx] && suggestions[it.idx].name !== names[it.idx] && (
+                  <Suggest
+                    text={(suggestions[it.idx].sameCode ? "Nome que você já usou nesta loja: " : "Parece com: ") + suggestions[it.idx].name}
+                    action="Usar"
+                    onClick={() => setNames((prev) => ({ ...prev, [it.idx]: suggestions[it.idx].name }))}
+                  />
+                )}
               </div>
             ))}
           </div>

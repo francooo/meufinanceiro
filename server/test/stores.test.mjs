@@ -149,6 +149,30 @@ test("corrigir nota: loja, CNPJ e nomes dos itens; valores e gasto não mudam; i
   assert.equal((await call("PATCH", "/api/receipts/n1", { storeName: "Outra" }, tokenB)).status, 404);
 });
 
+test("corrigir nota: sugestões de nome vêm das outras notas, nunca da própria; isolamento", async () => {
+  assert.equal((await call("POST", "/api/receipts", nota("n1"))).status, 201);
+  const n2 = nota("n2", { date: "2025-03-20" });
+  n2.items = [
+    { ...n2.items[0], name: "Leite Uht Leitis Int 1l" },
+    { ...n2.items[1] },
+  ];
+  assert.equal((await call("POST", "/api/receipts", n2)).status, 201);
+
+  const r = await call("GET", "/api/receipts/n2/suggestions");
+  assert.equal(r.status, 200);
+  const { items } = await r.json();
+  // Mesma loja e mesma descrição: o nome usado na outra nota. O item com o
+  // mesmo nome nas duas não ganha sugestão.
+  assert.deepEqual(items.map((s) => [s.idx, s.name, s.sameCode]), [[0, "Leite Integral Leittiss 1L", true]]);
+
+  // A nota n1 não sugere o próprio nome (só o da n2).
+  const own = (await (await call("GET", "/api/receipts/n1/suggestions")).json()).items;
+  assert.deepEqual(own.map((s) => [s.idx, s.name]), [[0, "Leite Uht Leitis Int 1l"]]);
+
+  assert.equal((await call("GET", "/api/receipts/nao-existe/suggestions")).status, 404);
+  assert.equal((await call("GET", "/api/receipts/n2/suggestions", undefined, tokenB)).status, 404);
+});
+
 test("possíveis repetidos: acha os leites, juntar some o par, \"não são iguais\" também", async () => {
   await call("POST", "/api/receipts", nota("n1"));
   await call("POST", "/api/receipts", nota("n2", {

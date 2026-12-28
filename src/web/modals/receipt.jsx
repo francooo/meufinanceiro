@@ -36,7 +36,7 @@ function Warn({ children }) {
     </p>
   );
 }
-function Suggest({ text, action, onClick, className = "" }) {
+export function Suggest({ text, action, onClick, className = "" }) {
   return (
     <p className={"mt-1.5 flex items-center gap-2 rounded-lg bg-tint-green px-3 py-2 text-[13px] text-ink " + className}>
       <Sparkles size={15} className="text-positive shrink-0" />

@@ -218,6 +218,7 @@ export const store = {
   prices: (f = {}) => request(`/api/prices?${priceQuery(f)}`),
   /* Corrigir nota salva (loja, CNPJ, nomes dos itens), lojas e repetidos. */
   updateReceipt: (id, patch) => request(`/api/receipts/${encodeURIComponent(id)}`, { method: "PATCH", body: patch }),
+  receiptSuggestions: (id) => request(`/api/receipts/${encodeURIComponent(id)}/suggestions`),
   stores: async () => (await request("/api/stores")).stores || [],
   renameStore: (key, name) => request(`/api/stores/${encodeURIComponent(key)}`, { method: "PUT", body: { name } }),
   cnpjLookup: (cnpj) => request(`/api/cnpj/${encodeURIComponent(String(cnpj).replace(/\D/g, ""))}`),

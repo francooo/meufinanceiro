@@ -11,6 +11,7 @@
  *   GET    /api/prices/duplicates       pares que parecem o mesmo produto
  *   POST   /api/prices/duplicates/dismiss  "não são iguais"
  *   PATCH  /api/receipts/:id    corrigir loja e nomes dos itens (valores não mudam)
+ *   GET    /api/receipts/:id/suggestions  nomes sugeridos para os itens (corrigir)
  *   GET    /api/stores          lojas da pessoa, com o nome exibido
  *   PUT    /api/stores/:key     dar nome a uma loja
  *   GET    /api/cnpj/:cnpj      nome oficial de um CNPJ (BrasilAPI, com cache)
@@ -19,10 +20,10 @@
  *
  * A leitura da foto (POST /api/receipts/read) fica em assistant.js, junto do
  * cliente da Groq: ela só PROPÕE, não grava nada. */
-import { getStores, getStoreLabels, renameStore, updateReceipt, getDismissedPairs, dismissPair, hitRateLimit } from "./db.js";
+import { getStores, getStoreLabels, renameStore, updateReceipt, getDismissedPairs, dismissPair, hitRateLimit, getNameHistory, getReceiptForSuggestions } from "./db.js";
 import { lookupCnpj } from "./cnpj-lookup.js";
 import { createReceipt, getReceipts, deleteReceipt, getPriceRows, getInflationRows, getProductLinks, setReceiptItemPieces, linkProducts, unlinkProduct, getReceiptTotals, NotFoundError, ConflictError, DuplicateReceiptError, MAX_ID_LENGTH } from "./db.js";
-import { validCnpj, buildPriceHistory, duplicatePairs, titleCase } from "./receipt-core.js";
+import { validCnpj, buildPriceHistory, duplicatePairs, titleCase, suggestNames } from "./receipt-core.js";
 import { receiptProblem, receiptRows, priceReport, normalizeProductName, basketInflation, marketSummary, prevMonthOf } from "./receipt-core.js";
 
 const MONTH_RE = /^\d{4}-\d{2}$/;
@@ -178,6 +179,23 @@ export function registerReceiptRoutes(app, { requireAuth }) {
       if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
       console.error("PATCH /api/receipts/:id failed:", err);
       res.status(500).json({ error: "Falha ao corrigir a nota." });
+    }
+  });
+
+  /* Mesmas sugestões da conferência, para uma nota já salva: o nome usado em
+     outra nota da mesma loja com a mesma descrição, ou o produto mais parecido.
+     Só sugere; quem grava é o PATCH acima, depois que a pessoa aceita. */
+  app.get("/api/receipts/:id/suggestions", requireAuth, async (req, res) => {
+    if (!validId(req.params.id)) return res.status(400).json({ error: "Nota inválida." });
+    try {
+      const { storeKey, items } = await getReceiptForSuggestions(req.userEmail, req.params.id);
+      const history = await getNameHistory(req.userEmail, { excludeReceiptId: req.params.id });
+      const names = suggestNames(items, history, storeKey);
+      res.json({ items: items.map((it, i) => (names[i] ? { idx: it.idx, ...names[i] } : null)).filter(Boolean) });
+    } catch (err) {
+      if (err instanceof NotFoundError) return res.status(404).json({ error: err.message });
+      console.error("GET /api/receipts/:id/suggestions failed:", err);
+      res.status(500).json({ error: "Falha ao buscar sugestões." });
     }
   });
 
