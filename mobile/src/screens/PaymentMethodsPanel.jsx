@@ -17,9 +17,11 @@ import { useTheme } from "../ui/theme";
 const KIND_OPTIONS = Object.values(PAYMENT_KIND_LABELS);
 const kindOfLabel = (label) => Object.keys(PAYMENT_KIND_LABELS).find((k) => PAYMENT_KIND_LABELS[k] === label) || "other";
 
-/* Uma folha para adicionar (item null) e para editar. */
-function MethodSheet({ item, onClose, onSave }) {
-  const [name, setName] = useState(item?.name || "");
+/* Uma folha para adicionar (item null) e para editar. Exportada para o
+   "Novo cartão" do fechamento (CardClosingModal), que abre a mesma folha
+   com o nome já digitado lá (presetName). */
+export function MethodSheet({ item, presetName = "", onClose, onSave }) {
+  const [name, setName] = useState(item?.name || presetName);
   const [kind, setKind] = useState(item?.kind || "card");
   const [digits, setDigits] = useState(item?.lastDigits || "");
   const [closing, setClosing] = useState(item?.closingDay ? String(item.closingDay) : "");
