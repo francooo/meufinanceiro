@@ -7,6 +7,39 @@
   ],
   "redirects": [
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.meufinanceironapratica.com.br"
+        }
+      ],
+      "destination": "/vendas/",
+      "permanent": false
+    },
+    {
+      "source": "/(blog|vendas)(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "app.meufinanceironapratica.com.br"
+        }
+      ],
+      "destination": "https://www.meufinanceironapratica.com.br/$1$2",
+      "permanent": false
+    },
+    {
+      "source": "/(blog|vendas)(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "meufinanceiro-v2.vercel.app"
+        }
+      ],
+      "destination": "https://www.meufinanceironapratica.com.br/$1$2",
+      "permanent": false
+    },
+    {
       "source": "/vendas",
       "destination": "/vendas/",
       "permanent": true

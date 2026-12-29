@@ -3,7 +3,9 @@
 
 import { CATEGORIAS, CHAMADAS, FORMATOS } from "./lib.mjs";
 
-export const SITE = "https://meufinanceiro-v2.vercel.app";
+/* www: página de vendas e blog. app: o aplicativo. A divisão está em vercel.json. */
+export const SITE = "https://www.meufinanceironapratica.com.br";
+export const APP = "https://app.meufinanceironapratica.com.br";
 const NOME = "Blog do Meu financeiro";
 const DESCRICAO = "Organização financeira e mercado de ações em linguagem simples, com fontes.";
 
@@ -53,7 +55,7 @@ ${head}</head>
       ${Object.entries(CATEGORIAS).map(([c, { nome }]) => item(urlCategoria(c), nome)).join("\n      ")}
       ${item("/vendas/", "Conheça o app")}
     </nav>
-    <div class="nav__actions"><a class="btn btn--primary" href="/">Criar conta grátis</a></div>
+    <div class="nav__actions"><a class="btn btn--primary" href="${APP}/">Criar conta grátis</a></div>
     <button class="nav__toggle" type="button" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
   </div>
 </header>
@@ -65,7 +67,7 @@ ${corpo}
     <div class="grid">
       <div class="span-6"><a class="nav__logo" href="/vendas/"><img src="/vendas/favicon.svg" alt="" width="28" height="28">Meu financeiro</a></div>
       <div class="span-3 footer__col"><h3>Blog</h3><ul>${Object.entries(CATEGORIAS).map(([c, { nome }]) => `<li><a href="${urlCategoria(c)}">${nome}</a></li>`).join("")}<li><a href="/blog/feed.xml">RSS</a></li></ul></div>
-      <div class="span-3 footer__col"><h3>Aplicativo</h3><ul><li><a href="/vendas/">Conheça o app</a></li><li><a href="/">Criar conta</a></li></ul></div>
+      <div class="span-3 footer__col"><h3>Aplicativo</h3><ul><li><a href="/vendas/">Conheça o app</a></li><li><a href="${APP}/">Criar conta</a></li></ul></div>
     </div>
     <div class="footer__legal"><span>&copy; ${new Date().getUTCFullYear()} Meu financeiro</span><span>Conteúdo informativo. Não é recomendação de investimento.</span></div>
   </div>
