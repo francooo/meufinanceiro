@@ -29,6 +29,8 @@ const MODELOS = [...new Set([
 const DIAS = 5;
 const MAX_CANDIDATAS = 25;
 const MAX_TEXTO = 7000;
+const TENTATIVAS = 4;
+const TRECHO = 12; // palavras seguidas iguais às da notícia que já contam como cópia
 
 export const FONTES = [
   { nome: "Agência Brasil", host: "agenciabrasil.ebc.com.br", url: () => "https://agenciabrasil.ebc.com.br/rss/economia/feed.xml" },
@@ -105,7 +107,9 @@ export function candidatas(noticias, { agora, publicadas, prs }) {
 
 /* ---------- IA ---------- */
 
-async function chamarGroq(messages) {
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+export async function chamarGroq(messages, esperas = 3) {
   const key = process.env.GROQ_API_KEY;
   if (!key) throw new Error("Falta o secret GROQ_API_KEY.");
   for (const [i, model] of MODELOS.entries()) {
@@ -120,6 +124,13 @@ async function chamarGroq(messages) {
       signal: AbortSignal.timeout(90000),
     });
     if (r.status === 429 && i < MODELOS.length - 1) { console.warn(`${model} no limite; usando o reserva.`); continue; }
+    /* O limite da Groq é por minuto, então vale esperar em vez de desistir. */
+    if (r.status === 429 && esperas > 0) {
+      const s = Math.min(Number(r.headers.get("retry-after") ?? 30) || 0, 65);
+      console.warn(`Limite da Groq atingido; nova tentativa em ${s}s.`);
+      await esperar(s * 1000);
+      return chamarGroq(messages, esperas - 1);
+    }
     if (!r.ok) throw new Error(`Groq respondeu HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`);
     return (await r.json()).choices?.[0]?.message?.content ?? "";
   }
@@ -155,6 +166,8 @@ Formato: responda só com JSON, com os campos
 - "categoria": ${Object.keys(CATEGORIAS).join(" ou ")}
 - "chamada": ${Object.keys(CHAMADAS).join(", ")} (use "geral" em textos sobre investimentos)
 - "corpo": Markdown, com subtítulos "##", sem HTML, sem imagens e com um único link, para a url da notícia, no trecho que cita a fonte
+Escreva com as suas palavras e em outra ordem: ${TRECHO} palavras seguidas iguais às da notícia fazem o texto ser recusado.
+Isso vale também para falas e trechos entre aspas: conte o que foi dito, sem citar a frase.
 Copie os números exatamente como estão na notícia e não calcule números novos.`;
 
 /* ---------- conferência ---------- */
@@ -173,20 +186,34 @@ export function conferir(rascunho, noticia) {
   const novos = [...new Set(numeros(escrito))].filter((n) => !conhecidos.has(n));
   if (novos.length) erros.push(`números que não estão na notícia: ${novos.join(", ")}`);
 
-  const TRECHO = 12;
   const seq = (s) => {
     const p = palavras(s);
     return p.slice(0, Math.max(0, p.length - TRECHO + 1)).map((_, i) => p.slice(i, i + TRECHO).join(" "));
   };
   const origem = new Set(seq(original));
-  const copiado = seq(escrito).find((s) => origem.has(s));
-  if (copiado) erros.push(`trecho copiado da notícia: "${copiado}"`);
+  /* Todos os trechos de uma vez, inteiros: um por tentativa não dava tempo de corrigir. */
+  const p = palavras(escrito);
+  const copiados = [];
+  let fim = -1;
+  seq(escrito).forEach((s, i) => {
+    if (!origem.has(s)) return;
+    if (i > fim) copiados.push([i, i + TRECHO]);
+    else copiados.at(-1)[1] = i + TRECHO;
+    fim = i + TRECHO - 1;
+  });
+  for (const [a, b] of copiados) erros.push(`trecho copiado da notícia: "${p.slice(a, b).join(" ")}"`);
 
   if (!corpoTemLink(rascunho.corpo, noticia.url)) erros.push("faltou o link para a notícia no texto");
   if (palavras(corpo).length < 120) erros.push("texto curto demais");
   return erros;
 }
 const corpoTemLink = (corpo, url) => String(corpo ?? "").includes(`](${url})`);
+
+/* O crédito à fonte não pode depender da IA: se ela esquecer, o código põe. */
+const comCredito = (corpo, n) => {
+  const s = String(corpo ?? "").trim();
+  return !s || corpoTemLink(s, n.url) ? s : `${s}\n\nCom informações de [${n.fonte}](${n.url}).`;
+};
 
 const slugificar = (s) => {
   const base = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -206,14 +233,16 @@ export async function rascunhar({ noticias, publicados, prs = "", regras, agora 
   if (!noticia) return null;
 
   const data = hojeBrasil(agora);
-  const conversa = [
+  const pedido = [
     { role: "system", content: instrucaoEscrita(regras) },
     { role: "user", content: JSON.stringify({ fonte: noticia.fonte, titulo: noticia.titulo, url: noticia.url, texto: noticia.texto.slice(0, MAX_TEXTO) }) },
   ];
+  let conversa = pedido;
   let erros = [];
-  for (let tentativa = 0; tentativa < 2; tentativa++) {
+  for (let tentativa = 0; tentativa < TENTATIVAS; tentativa++) {
     const resposta = await ia(conversa);
     const r = json(resposta);
+    r.corpo = comCredito(r.corpo, noticia);
     const slug = slugificar(String(r.titulo ?? ""));
     const arquivo = `${data}-${slug}.md`;
     const conteudo = matter.stringify(`\n${String(r.corpo ?? "").trim()}\n`, {
@@ -225,8 +254,9 @@ export async function rascunhar({ noticias, publicados, prs = "", regras, agora 
     if (publicados.some((p) => p.slug === slug)) erros.push(`slug repetido: ${slug}`);
     if (!erros.length) return { arquivo, conteudo, titulo: String(r.titulo).trim(), slug, data, noticia };
     console.warn(`Tentativa ${tentativa + 1} recusada:\n- ${erros.join("\n- ")}`);
-    conversa.push({ role: "assistant", content: resposta },
-      { role: "user", content: `Corrija e devolva o JSON completo de novo. Problemas:\n- ${erros.join("\n- ")}` });
+    /* Só a última versão: a conversa inteira estouraria o limite por minuto. */
+    conversa = [...pedido, { role: "assistant", content: resposta },
+      { role: "user", content: `Corrija e devolva o JSON completo de novo. Reescreva por completo cada frase apontada, com outras palavras e outra estrutura. Problemas:\n- ${erros.join("\n- ")}` }];
   }
   throw new Error(`Rascunho recusado:\n- ${erros.join("\n- ")}`);
 }
