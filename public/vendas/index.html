@@ -242,6 +242,13 @@
     #precos .panel { --p-h: 190px; } #precos .card > p { display: none; }
     #precos .mf-mini > :nth-child(n+4), #notas .mf-acts .mf-btn--ghost, #assistente .mf-msg:nth-of-type(n+3) { display: none; }
   }
+  /* menu com seis itens: na largura justa, Recursos fica só dentro de Produto e Perguntas, no rodapé */
+  @media (min-width: 1024px) and (max-width: 1199px) { .nav__item:has(> [href="#recursos"]) { display: none; } }
+  @media (min-width: 1024px) and (max-width: 1079px) { .nav__item:has(> [href="#faq"]) { display: none; } }
+  /* do blog: três guias fixos, na altura do conteúdo */
+  main > section#blog { height: auto; min-height: 0; }
+  #blog .guia { display: flex; flex-direction: column; gap: var(--s-3); color: inherit; text-decoration: none; }
+  #blog .guia .link { margin-top: auto; padding-top: var(--s-4); justify-self: start; align-self: flex-start; }
   .facts-list { display: grid; gap: var(--s-4); margin: 0; padding: 0; list-style: none; }
   .facts-list li { display: flex; align-items: center; gap: var(--s-3); }
   .facts-list li > svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -306,6 +313,7 @@
       <div class="nav__item"><a class="nav__link" href="#notas">Notas e preços</a></div>
       <div class="nav__item"><a class="nav__link" href="#assistente">Assistente</a></div>
       <div class="nav__item"><a class="nav__link" href="#faq">Perguntas</a></div>
+      <div class="nav__item"><a class="nav__link" href="/blog/">Blog</a></div>
     </nav>
     <div class="nav__actions">
       <a class="nav__link" href="/">Entrar</a>
@@ -637,6 +645,35 @@
     </div>
   </section>
 
+  <section class="section" id="blog" aria-labelledby="blog-h">
+    <div class="wrap">
+      <div class="section-head section-head--row">
+        <h2 id="blog-h">Guias de finanças no blog</h2>
+        <a class="link" href="/blog/">Ver todos os textos</a>
+      </div>
+      <div class="grid">
+        <a class="card guia span-4" href="/blog/como-montar-o-orcamento-do-mes/">
+          <span class="t-small muted">Organização financeira</span>
+          <h3>Como montar o orçamento do mês em quatro passos</h3>
+          <p>Anote o que entra, separe o que é fixo e defina um limite para o resto.</p>
+          <span class="link">Ler o guia</span>
+        </a>
+        <a class="card guia span-4" href="/blog/como-sair-das-dividas-do-cartao/">
+          <span class="t-small muted">Organização financeira</span>
+          <h3>Como sair das dívidas do cartão de crédito</h3>
+          <p>Entenda o rotativo, o limite dos juros e por onde começar a negociar.</p>
+          <span class="link">Ler o guia</span>
+        </a>
+        <a class="card guia span-4" href="/blog/o-que-e-uma-acao/">
+          <span class="t-small muted">Mercado de ações</span>
+          <h3>O que é uma ação e como ela funciona</h3>
+          <p>De onde pode vir o ganho, quais são os riscos e a diferença entre ON e PN.</p>
+          <span class="link">Ler o guia</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
   <section class="section" id="faq" style="--hm: 2" aria-labelledby="faq-h">
     <div class="wrap">
       <div class="grid">
@@ -681,7 +718,7 @@
         <div class="span-2 footer__col"><h3>Produto</h3><ul><li><a href="#app">Lançamentos</a></li><li><a href="#notas">Notas fiscais</a></li><li><a href="#assistente">Assistente</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Conta</h3><ul><li><a href="/">Criar conta</a></li><li><a href="/">Entrar</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Segurança</h3><ul><li><a href="#privacidade">Privacidade</a></li><li><a href="#privacidade">Excluir conta</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Ajuda</h3><ul><li><a href="#faq">Perguntas</a></li><li><a href="https://github.com/francooo/meufinanceiro/releases/latest/download/meu-financeiro.apk">Baixar para Android</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Ajuda</h3><ul><li><a href="#faq">Perguntas</a></li><li><a href="/blog/">Blog</a></li><li><a href="https://github.com/francooo/meufinanceiro/releases/latest/download/meu-financeiro.apk">Baixar para Android</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 Meu financeiro &nbsp; Google é marca da Google LLC.</span>

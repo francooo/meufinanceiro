@@ -109,6 +109,9 @@ test("site publicado: páginas, SEO e ligação com a página de vendas", () => 
       } else assert.ok(estaticos.has(alvo) || rotas.has(alvo), `${rota}: link quebrado ${href}`);
     }
   }
+  const paraBlog = [...vendas.matchAll(/href="(\/blog\/[^"]*)"/g)].map((m) => m[1]);
+  assert.ok(paraBlog.includes("/blog/"), "vendas: link para o blog");
+  for (const href of paraBlog) assert.ok(rotas.has(href), `vendas: link quebrado ${href}`);
   for (const p of posts) {
     const html = rotas.get(`/blog/${p.slug}/`);
     const ld = JSON.parse(/ld\+json">(.*?)<\/script>/s.exec(html)[1]);
