@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Meu financeiro: app de finanças pessoais grátis</title>
-<meta name="description" content="Registre ganhos e gastos, acompanhe cartões, dívidas e listas e veja quanto sobra no mês. Grátis, no navegador, com a sua conta Google.">
+<meta name="description" content="Registre ganhos e gastos, leia a nota fiscal com uma foto, compare preços entre mercados e veja quanto sobra no mês. Grátis, no navegador e no Android.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Meu financeiro: app de finanças pessoais grátis">
-<meta property="og:description" content="Ganhos, gastos, cartões e dívidas do mês numa tela só. Grátis, com a sua conta Google.">
+<meta property="og:description" content="Ganhos, gastos, cartões, notas fiscais e preços do mercado num app só. Grátis, no navegador e no Android.">
 <meta property="og:image" content="https://meufinanceiro-v2.vercel.app/vendas/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -208,6 +208,47 @@
     footer.closing > .wrap { grid-template-rows: auto auto; align-content: space-between; }
     footer.closing .closing__cta > * { flex-shrink: 0; }
   }
+  /* notas, preços e assistente: linhas simples, sugestão, tag e conversa */
+  .mf-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--mf-line); }
+  .mf-line:first-of-type { border-top: 0; padding-top: 0; }
+  .mf-line b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mf-line .soft { grid-column: 1; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mf-line .num { grid-row: 1; grid-column: 2; text-align: right; }
+  .mf-line .mf-chip { grid-row: 2; grid-column: 2; justify-self: end; }
+  .mf-sug { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 7px 10px; border-radius: 9px; background: #eaf5ef; font-size: 12px; }
+  .mf-sug svg { width: 14px; height: 14px; color: var(--mf-pos); } .mf-sug span { flex: 1; min-width: 0; } .mf-sug b { color: var(--mf-pos); }
+  .mf-store { display: flex; align-items: center; gap: 10px; } .mf-store .mf-chip { margin-left: auto; }
+  .mf-big { font: 600 24px/1.1 var(--mf-serif); color: #10261e; }
+  .mf-chat { display: grid; gap: 10px; padding: 16px 18px 18px; }
+  .mf-msg { max-width: 82%; padding: 10px 12px; border-radius: 14px; font-size: 13px; background: #fff; box-shadow: 0 0 0 1px var(--mf-line); }
+  .mf-msg--me { justify-self: end; background: var(--mf-forest); color: #f5f5f2; box-shadow: none; border-bottom-right-radius: 4px; }
+  .mf-msg--me .soft { color: #c9dbd1; }
+  .mf-voice { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12px; }
+  .mf-voice i { display: block; width: 64px; height: 12px; background: repeating-linear-gradient(90deg, #7ed6a7 0 2px, transparent 2px 5px); border-radius: 2px; }
+  .mf-propose { max-width: 88%; padding: 12px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px var(--mf-line), 0 8px 20px -14px rgb(16 37 29 / .25); }
+  .mf-propose .mf-acts { margin-top: 10px; }
+  #precos .panel { --p-h: 380px; }
+  #precos .stage > .at-rise { --fit-max: 360px; --ax: max(20px, 50% - 180px); --ay: 32px; --ay-sm: 16px; }
+  .mf-paper { margin: 16px auto 0; width: min(300px, calc(100% - 32px)); padding: 16px 16px 20px; background: #fffdf7; box-shadow: 0 0 0 1px #ece6d6, 0 18px 30px -20px rgb(16 38 30 / .4); font: 400 11px/1.55 var(--font-mono); color: #3d3a33; }
+  .mf-paper .c { margin: 0 0 10px; text-align: center; } .mf-paper .k { margin: 12px 0 0; font-size: 9px; color: #7a7466; word-break: break-word; }
+  .mf-paper .r { display: flex; justify-content: space-between; gap: 10px; } .mf-paper .t { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #cfc8b6; font-weight: 500; }
+  #notas .mf-store { margin-top: 2px; }
+  @media (min-width: 640px) and (max-width: 1023px) {
+    #precos .grid > .card { grid-column: 1 / -1; }
+    #precos .panel { --p-h: calc((100svh - 560px) / 3); }
+    #precos .card > p, #assistente .facts-list { display: none; }
+  }
+  @media (max-width: 639px) {
+    #precos .panel { --p-h: 190px; } #precos .card > p { display: none; }
+    #precos .mf-mini > :nth-child(n+4), #notas .mf-acts .mf-btn--ghost, #assistente .mf-msg:nth-of-type(n+3) { display: none; }
+  }
+  /* menu com seis itens: na largura justa, Recursos fica só dentro de Produto e Perguntas, no rodapé */
+  @media (min-width: 1024px) and (max-width: 1199px) { .nav__item:has(> [href="#recursos"]) { display: none; } }
+  @media (min-width: 1024px) and (max-width: 1079px) { .nav__item:has(> [href="#faq"]) { display: none; } }
+  /* do blog: três guias fixos, na altura do conteúdo */
+  main > section#blog { height: auto; min-height: 0; }
+  #blog .guia { display: flex; flex-direction: column; gap: var(--s-3); color: inherit; text-decoration: none; }
+  #blog .guia .link { margin-top: auto; padding-top: var(--s-4); justify-self: start; align-self: flex-start; }
   .facts-list { display: grid; gap: var(--s-4); margin: 0; padding: 0; list-style: none; }
   .facts-list li { display: flex; align-items: center; gap: var(--s-3); }
   .facts-list li > svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -219,6 +260,8 @@
      mark: the client's own logo (the $ tile), palette: the client's own colours (start.mjs brand: forest #0f2e25 on
      #f5f5f2), type familjen (Familjen Grotesk + IBM Plex Mono), radius soft, ground sage (lit, under the hero window)
      moments: marquee-row, the last row of #recursos
+     2026-12-29: added #notas (receipt by photo), #precos (prices, Raio-X, pantry) and #assistente (text and voice),
+     the Android download (the APK's fixed GitHub release link) in the hero, FAQ and footer.
      The app's screens are drawn in HTML from the shipped app, with invented names and amounts. -->
 
 <header class="nav">
@@ -267,8 +310,10 @@
         </div>
       </div>
       <div class="nav__item"><a class="nav__link" href="#recursos">Recursos</a></div>
-      <div class="nav__item"><a class="nav__link" href="#privacidade">Privacidade</a></div>
+      <div class="nav__item"><a class="nav__link" href="#notas">Notas e preços</a></div>
+      <div class="nav__item"><a class="nav__link" href="#assistente">Assistente</a></div>
       <div class="nav__item"><a class="nav__link" href="#faq">Perguntas</a></div>
+      <div class="nav__item"><a class="nav__link" href="/blog/">Blog</a></div>
     </nav>
     <div class="nav__actions">
       <a class="nav__link" href="/">Entrar</a>
@@ -284,10 +329,10 @@
   <section class="hero hero--centred" data-enter aria-labelledby="hero-h">
     <div class="wrap"><div class="hero-text">
       <div class="hero__c">
-        <a class="pill" href="#faq"><span>Versão web</span><span class="muted">App de celular em breve</span></a>
+        <a class="pill" href="#notas"><span>Novo</span><span class="muted">Nota fiscal com uma foto</span></a>
         <h1 id="hero-h">Suas finanças pessoais, mês a mês</h1>
-        <p class="hero__lead">Registre ganhos e gastos, veja quanto sobra no mês e o que vence nos próximos 7 dias. Grátis, no navegador, com a sua conta Google.</p>
-        <div class="btn-row"><a class="btn btn--primary" href="/">Criar conta grátis<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="#app">Ver o app por dentro</a></div>
+        <p class="hero__lead">Registre ganhos e gastos, fotografe a nota do mercado e veja quanto sobra no mês. Grátis, no navegador e no Android.</p>
+        <div class="btn-row"><a class="btn btn--primary" href="/">Criar conta grátis<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="https://github.com/francooo/meufinanceiro/releases/latest/download/meu-financeiro.apk">Baixar para Android</a></div>
       </div>
       <div class="hero__window" role="img" aria-label="A visão geral do Meu financeiro em novembro: sobra de R$ 4.740,00 e as contas dos próximos 7 dias">
         <div class="ly-piece ui mf mf-win" aria-hidden="true">
@@ -440,6 +485,125 @@
     </div>
   </section>
 
+  <section class="section" id="notas" aria-labelledby="notas-h">
+    <div class="wrap">
+      <div class="grid">
+        <h2 id="notas-h" class="span-5">Notas fiscais por foto viram gastos, item por item</h2>
+        <div class="span-6 start-7 stack-4">
+          <p class="muted">Fotografe a nota do mercado ou da farmácia. O app lê a loja, a data e cada produto, busca o nome oficial pelo CNPJ e avisa quando a data parece errada. Você confere, salva e já lança o gasto do mês.</p>
+          <a class="link" href="#precos">Ver preços e Raio-X</a>
+        </div>
+      </div>
+      <div class="ui mf app" role="img" aria-label="Uma nota fotografada do Mercado Vila Nova ao lado da conferência: quatro itens, a sugestão de nome para o café e o botão Salvar e lançar gasto">
+        <div class="app__pane app__pane--list" aria-hidden="true">
+          <div class="mf-pane-h"><h5>Nota fotografada</h5><span class="mf-chip mf-chip--ok" style="margin-left:auto">Lida</span></div>
+          <div class="mf-paper">
+            <p class="c"><b>MERCADO VILA NOVA LTDA</b><br>NFC-e · 26/12/2026 14:32</p>
+            <div class="r"><span>LEITE INT 1L 2 UN</span><span>10,98</span></div>
+            <div class="r"><span>ARROZ BCO 5KG</span><span>27,90</span></div>
+            <div class="r"><span>CAFE TORR 500G</span><span>18,50</span></div>
+            <div class="r"><span>BANANA PRATA 1,2KG</span><span>8,28</span></div>
+            <div class="r t"><span>TOTAL R$</span><span>65,66</span></div>
+          </div>
+        </div>
+        <div class="app__pane app__pane--open" aria-hidden="true">
+          <div class="mf-open">
+            <div class="mf-pane-h"><h5>Conferir nota</h5><span class="mf-chip mf-chip--ok" style="margin-left:auto">Nome oficial pelo CNPJ</span></div>
+            <div class="mf-store"><b>Mercado Vila Nova</b><span class="soft" style="margin-left:auto">26/12/2026 · Mercado</span></div>
+            <div data-ly-steps="1100" data-ly-hold="2400" style="margin-top:12px">
+              <div class="mf-line"><b>Leite integral 1 L</b><span class="num">R$ 10,98</span><span class="soft">2 un × R$ 5,49</span></div>
+              <div class="mf-line"><b>Arroz branco 5 kg</b><span class="num">R$ 27,90</span><span class="soft">1 un</span></div>
+              <div class="mf-line"><b>Cafe torr 500g</b><span class="num">R$ 18,50</span><span class="soft">1 un</span></div>
+              <div class="mf-sug" data-step><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg><span>Parece com: Café torrado 500 g</span><b>Usar</b></div>
+              <div class="mf-line"><b>Banana prata</b><span class="num">R$ 8,28</span><span class="soft">1,2 kg × R$ 6,90</span></div>
+            </div>
+            <div class="mf-total"><span>Total da nota</span><span class="num">R$ 65,66</span></div>
+            <div class="mf-acts"><span class="mf-btn">Salvar e lançar gasto</span><span class="mf-btn mf-btn--ghost">Só salvar a nota</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-surface" id="precos" aria-labelledby="precos-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="precos-h">Preços do mercado, loja por loja</h2>
+      </div>
+      <div class="grid">
+        <article class="card card--row card--open span-4">
+          <h3>Histórico de preços com a loja mais barata</h3>
+          <p>Cada nota salva entra no histórico de preços. A tag aponta a loja onde você pagou menos.</p>
+          <div class="panel"><div class="stage stage--fade-b"><div class="at-rise fit">
+            <div class="ui mf mf-mini" aria-hidden="true">
+              <h5>Leite integral 1 L <span class="soft">90 dias</span></h5>
+              <div class="mf-line"><b>Mercado Vila Nova</b><span class="num">R$ 5,49</span><span class="soft">26 dez</span><span class="mf-chip mf-chip--ok">Mais barato</span></div>
+              <div class="mf-line"><b>Atacado Central</b><span class="num">R$ 5,79</span><span class="soft">12 dez</span></div>
+              <div class="mf-line"><b>Mercado Vila Nova</b><span class="num">R$ 5,89</span><span class="soft">28 nov</span></div>
+            </div>
+          </div></div></div>
+        </article>
+        <article class="card card--row card--open span-4">
+          <h3>Raio-X do mercado no fim do mês</h3>
+          <p>Quanto foi para mercado e farmácia, o peso disso nos gastos e a comparação com o mês anterior.</p>
+          <div class="panel"><div class="stage stage--fade-b"><div class="at-rise fit">
+            <div class="ui mf mf-mini" aria-hidden="true">
+              <h5>Raio-X do mercado <span class="soft">Dezembro</span></h5>
+              <div class="mf-big num">R$ 1.284,30</div>
+              <div class="soft" style="margin:2px 0 10px">15% dos gastos do mês · <span class="pos">8% a menos que novembro</span></div>
+              <div class="mf-cc"><div><b>Mercado Vila Nova</b><span class="num">R$ 702,10</span></div><i style="--w:55%"></i></div>
+              <div class="mf-cc"><div><b>Farmácia do Bairro</b><span class="num">R$ 214,60</span></div><i style="--w:17%"></i></div>
+            </div>
+          </div></div></div>
+        </article>
+        <article class="card card--row card--open span-4">
+          <h3>Despensa com as compras do mercado que estão acabando</h3>
+          <p>Pelo ritmo das suas compras, a despensa mostra o que está na hora de repor.</p>
+          <div class="panel"><div class="stage stage--fade-b"><div class="at-rise fit">
+            <div class="ui mf mf-mini" aria-hidden="true">
+              <h5>Despensa <span class="soft">Para repor</span></h5>
+              <div class="mf-line"><b>Café torrado 500 g</b><span class="mf-chip mf-chip--late" style="grid-row:1">Acabando</span><span class="soft">Comprado a cada 18 dias</span></div>
+              <div class="mf-line"><b>Detergente</b><span class="mf-chip mf-chip--due" style="grid-row:1">Esta semana</span><span class="soft">Comprado a cada 30 dias</span></div>
+              <div class="mf-line"><b>Arroz branco 5 kg</b><span class="mf-chip mf-chip--ok" style="grid-row:1">Em dia</span><span class="soft">Comprado a cada 40 dias</span></div>
+            </div>
+          </div></div></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-inverse" id="assistente" aria-labelledby="assistente-h">
+    <div class="wrap">
+      <div class="grid fill">
+        <div class="span-5 stack-6">
+          <h2 id="assistente-h">Assistente de finanças que lança gastos por texto ou voz</h2>
+          <p class="t-lead">Diga “gastei 48 reais na farmácia, no Pix” e a assistente monta o gasto. Nada entra no app antes de você tocar em Confirmar. Ela também responde quanto você gastou no mês.</p>
+          <ul class="facts-list">
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Fale em vez de digitar</li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Você confirma antes de salvar</li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg>Perguntas sobre o seu mês</li>
+          </ul>
+        </div>
+        <div class="frame frame--split frame--fill span-6 start-7" role="img" aria-label="Uma conversa com a assistente: um áudio pedindo para lançar R$ 48,00 de farmácia no Pix e o cartão para confirmar">
+          <div class="stage stage--fade-br"><div class="at-corner" style="--ax:40px;--ay:40px;width:calc(100% - 80px);bottom:0">
+            <div class="ui mf mf-win mf-win--tall" aria-hidden="true">
+              <div class="mf-bar"><span><i></i><i></i><i></i></span></div>
+              <div class="mf-chat" data-ly-steps="1200" data-ly-hold="2600">
+                <div class="mf-msg mf-msg--me"><div class="mf-voice"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/></svg><i></i><span class="soft">0:04</span></div>Gastei 48 reais na farmácia, no Pix</div>
+                <div class="mf-propose" data-step>
+                  <div class="mf-line"><b>Farmácia</b><span class="num neg">− R$ 48,00</span><span class="soft">Saúde · Pix · hoje</span></div>
+                  <div class="mf-acts"><span class="mf-btn">Confirmar</span><span class="mf-btn mf-btn--ghost">Cancelar</span></div>
+                </div>
+                <div class="mf-msg mf-msg--me" data-step>Quanto gastei com alimentação em dezembro?</div>
+                <div class="mf-msg" data-step>R$ 1.284,30 em 9 gastos de Alimentação.</div>
+              </div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="section ground-surface" id="privacidade" aria-labelledby="privacidade-h">
     <div class="wrap">
       <div class="grid fill">
@@ -481,6 +645,35 @@
     </div>
   </section>
 
+  <section class="section" id="blog" aria-labelledby="blog-h">
+    <div class="wrap">
+      <div class="section-head section-head--row">
+        <h2 id="blog-h">Guias de finanças no blog</h2>
+        <a class="link" href="/blog/">Ver todos os textos</a>
+      </div>
+      <div class="grid">
+        <a class="card guia span-4" href="/blog/como-montar-o-orcamento-do-mes/">
+          <span class="t-small muted">Organização financeira</span>
+          <h3>Como montar o orçamento do mês em quatro passos</h3>
+          <p>Anote o que entra, separe o que é fixo e defina um limite para o resto.</p>
+          <span class="link">Ler o guia</span>
+        </a>
+        <a class="card guia span-4" href="/blog/como-sair-das-dividas-do-cartao/">
+          <span class="t-small muted">Organização financeira</span>
+          <h3>Como sair das dívidas do cartão de crédito</h3>
+          <p>Entenda o rotativo, o limite dos juros e por onde começar a negociar.</p>
+          <span class="link">Ler o guia</span>
+        </a>
+        <a class="card guia span-4" href="/blog/o-que-e-uma-acao/">
+          <span class="t-small muted">Mercado de ações</span>
+          <h3>O que é uma ação e como ela funciona</h3>
+          <p>De onde pode vir o ganho, quais são os riscos e a diferença entre ON e PN.</p>
+          <span class="link">Ler o guia</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
   <section class="section" id="faq" style="--hm: 2" aria-labelledby="faq-h">
     <div class="wrap">
       <div class="grid">
@@ -497,10 +690,10 @@
         </div>
         <div class="faq span-6 start-7">
           <div class="faq__item"><h3>Quanto custa o app?</h3><p>Nada. O Meu financeiro é gratuito, não pede cartão de crédito e abre no navegador, sem instalar nada.</p></div>
-          <div class="faq__item"><h3>Tem app de celular?</h3><p>Está em preparação. Até lá, use a versão web pelo navegador do celular.</p></div>
+          <div class="faq__item"><h3>Tem app de celular?</h3><p>Tem, para Android: <a class="link" href="https://github.com/francooo/meufinanceiro/releases/latest/download/meu-financeiro.apk">baixe o instalador</a>. Ele ainda não está na Play Store.</p></div>
           <div class="faq__item"><h3>Quem vê as minhas finanças?</h3><p>Só você. Cada conta Google tem os próprios lançamentos, e nenhuma outra conta tem acesso a eles.</p></div>
           <div class="faq__item"><h3>O app se conecta ao meu banco?</h3><p>Não. Você anota ganhos e gastos no app, e nenhuma senha de banco é pedida.</p></div>
-          <div class="faq__item"><h3>Como apago a minha conta do app?</h3><p>Em Configurações, use Excluir minha conta. Lançamentos, cartões, dívidas e listas são apagados de vez.</p></div>
+          <div class="faq__item"><h3>O que o app envia para a inteligência artificial?</h3><p>A foto da nota, a mensagem ou o áudio e o resumo do mês. A IA só propõe; nada é salvo sem você confirmar.</p></div>
         </div>
       </div>
     </div>
@@ -520,12 +713,12 @@
       <div class="grid">
         <div class="span-4 stack-4">
           <a class="nav__logo" href="#top"><img src="favicon.svg" alt="" width="28" height="28">Meu financeiro</a>
-          <p class="footer__lede">Controle de finanças pessoais no navegador.</p>
+          <p class="footer__lede">Controle de finanças pessoais no navegador e no Android.</p>
         </div>
-        <div class="span-2 footer__col"><h3>Produto</h3><ul><li><a href="#app">Lançamentos</a></li><li><a href="#recursos">Recursos</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Produto</h3><ul><li><a href="#app">Lançamentos</a></li><li><a href="#notas">Notas fiscais</a></li><li><a href="#assistente">Assistente</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Conta</h3><ul><li><a href="/">Criar conta</a></li><li><a href="/">Entrar</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Segurança</h3><ul><li><a href="#privacidade">Privacidade</a></li><li><a href="#privacidade">Excluir conta</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Ajuda</h3><ul><li><a href="#faq">Perguntas</a></li><li><a href="#faq">App de celular</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Ajuda</h3><ul><li><a href="#faq">Perguntas</a></li><li><a href="/blog/">Blog</a></li><li><a href="https://github.com/francooo/meufinanceiro/releases/latest/download/meu-financeiro.apk">Baixar para Android</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 Meu financeiro &nbsp; Google é marca da Google LLC.</span>
