@@ -76,4 +76,14 @@ jobs:
           git add -- "blog/posts/$ARQUIVO"
           git commit -m "Blog: rascunho de $TITULO"
           git push origin "$RAMO"
-          gh pr create --base main --head "$RAMO" --title "Blog: $TITULO" --body-file "$RUNNER_TEMP/pr.md"
+          # Sem a permissão de criar PRs o texto já está no ramo: em vez de se
+          # perder, a falha mostra o motivo e um link que abre o PR preenchido.
+          if ! saida=$(gh pr create --base main --head "$RAMO" --title "Blog: $TITULO" --body-file "$RUNNER_TEMP/pr.md" 2>&1); then
+            t=$(jq -rn --arg v "Blog: $TITULO" '$v|@uri')
+            b=$(jq -rn --rawfile v "$RUNNER_TEMP/pr.md" '$v|@uri')
+            link="https://github.com/$GITHUB_REPOSITORY/compare/main...$RAMO?expand=1&title=$t&body=$b"
+            echo "O rascunho está pronto, mas o PR não abriu. [Abrir o PR com um clique]($link)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::O rascunho está no ramo $RAMO, mas o PR não abriu: $(tr '\n' ' ' <<< "$saida")"
+            exit 1
+          fi
+          echo "$saida"
