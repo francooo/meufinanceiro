@@ -1,0 +1,87 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { lerPost } from "../lib.mjs";
+import { FONTES, candidatas, conferir, corpoDoPr, lerFeed, rascunhar } from "../rascunho.mjs";
+
+const AGORA = new Date("2026-12-29T12:00:00Z");
+const URL_N = "https://agenciabrasil.ebc.com.br/economia/noticia/2026-12/inflacao";
+const NOTICIA = {
+  titulo: "Inflação fica em 0,43% em dezembro", fonte: "Agência Brasil", url: URL_N, data: new Date("2026-12-29T10:00:00Z"),
+  texto: `O índice de preços subiu 0,43% em dezembro e fechou o ano em 6,73%, informou o instituto responsável pela pesquisa nesta terça-feira. ${"Outros detalhes da pesquisa. ".repeat(20)}`,
+};
+const CORPO = `Os preços avançaram 0,43% no último mês do ano, segundo a [Agência Brasil](${URL_N}).\n\n## O que muda\n\n${
+  Array.from({ length: 30 }, (_, i) => `Frase própria ${"abcdefghijklmnopqrstuvwxyzáéíó"[i]} sobre o assunto.`).join(" ")}`;
+const BOM = { titulo: "Preços sobem 0,43%: o que muda", resumo: "Entenda o dado.", categoria: "organizacao-financeira", chamada: "orcamento", corpo: CORPO };
+
+const iaFalsa = (...respostas) => {
+  const chamadas = [];
+  const ia = async (m) => { chamadas.push(structuredClone(m)); return JSON.stringify(respostas.shift()); };
+  return Object.assign(ia, { chamadas });
+};
+const rodar = (ia, extra = {}) => rascunhar({ noticias: [NOTICIA], publicados: [], regras: "REGRAS", agora: AGORA, ia, ...extra });
+
+test("lê RSS e Atom, limpa o HTML e recusa link de outro site", () => {
+  const longo = "palavra ".repeat(80);
+  const rss = (link) => `<rss><item><title>A &amp; B</title><link>${link}</link><description>&lt;p&gt;&lt;script&gt;x()&lt;/script&gt;&lt;h3&gt;Notícias relacionadas:&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Outra: 77%&lt;/li&gt;&lt;/ul&gt;${longo}&lt;/p&gt;</description><pubDate>Tue, 29 Dec 2026 10:00:00 -0300</pubDate></item></rss>`;
+  const [a] = lerFeed(rss(URL_N), FONTES[0]);
+  assert.equal(a.titulo, "A & B");
+  assert.ok(!/[<>]|x\(\)|77%/.test(a.texto));
+  assert.deepEqual(lerFeed(rss("https://malicioso.com/x"), FONTES[0]), []);
+  assert.deepEqual(lerFeed(rss("javascript:alert(1)"), FONTES[0]), []);
+  const [b] = lerFeed(`<feed><entry><title type="text">T</title><updated>2026-12-28T14:57:57-03:00</updated><link rel="alternate" href="https://www.bcb.gov.br//detalhenoticia/1/nota" /><content type="html">${longo}</content></entry></feed>`, FONTES[1]);
+  assert.equal(b.url, "https://www.bcb.gov.br/detalhenoticia/1/nota");
+});
+
+test("descarta notícia velha, já publicada, repetida ou com PR", () => {
+  const base = { agora: AGORA, publicadas: [], prs: "" };
+  assert.equal(candidatas([NOTICIA, { ...NOTICIA }], base).length, 1);
+  assert.equal(candidatas([{ ...NOTICIA, data: new Date("2026-12-01") }], base).length, 0);
+  assert.equal(candidatas([NOTICIA], { ...base, publicadas: [URL_N] }).length, 0);
+  assert.equal(candidatas([NOTICIA], { ...base, prs: `Fonte: ${URL_N}\n` }).length, 0);
+});
+
+test("rascunho bom vira um arquivo que passa na validação do blog", async () => {
+  const r = await rodar(iaFalsa({ escolha: 0 }, BOM));
+  assert.equal(r.arquivo, "2026-12-29-precos-sobem-0-43-o-que-muda.md");
+  const { post, erros } = lerPost(r.arquivo, r.conteudo);
+  assert.deepEqual(erros, []);
+  assert.equal(post.fontes[0].url, URL_N);
+  assert.ok(corpoDoPr(r).includes(URL_N));
+});
+
+test("sem notícia ou sem escolha não gera nada", async () => {
+  const ia = iaFalsa({ escolha: null });
+  assert.equal(await rodar(ia), null);
+  assert.equal(await rodar(ia, { noticias: [] }), null);
+  assert.equal(ia.chamadas.length, 1);
+});
+
+test("escolha inválida falha", async () => {
+  for (const escolha of [7, -1, "0", undefined]) await assert.rejects(rodar(iaFalsa({ escolha })), /escolha válida/);
+});
+
+test("rascunho ruim ganha uma segunda chance com os motivos", async () => {
+  const ia = iaFalsa({ escolha: 0 }, { ...BOM, corpo: `${CORPO} Chegou a 99%.` }, BOM);
+  assert.ok(await rodar(ia));
+  assert.match(ia.chamadas[2].at(-1).content, /não estão na notícia: 99/);
+});
+
+for (const [nome, mudanca, esperado] of [
+  ["número inventado no título", { titulo: "Alta de 12%" }, /12/],
+  ["link de fora", { corpo: `${CORPO} [x](https://malicioso.com)` }, /link fora/],
+  ["HTML", { corpo: `${CORPO}\n\n<script>1</script>` }, /HTML/],
+  ["recomendação", { corpo: `${CORPO} É hora de comprar.` }, /recomendação/],
+  ["título com quebra de linha", { titulo: "Oi\nslug=outro" }, /uma linha/],
+  ["resposta vazia", { titulo: undefined, corpo: undefined }, /falta "titulo"/],
+]) {
+  test(`recusa depois de duas tentativas: ${nome}`, async () => {
+    const ruim = { ...BOM, ...mudanca };
+    await assert.rejects(rodar(iaFalsa({ escolha: 0 }, ruim, ruim)), esperado);
+  });
+}
+
+test("trecho copiado e falta de link são recusados", () => {
+  const erros = conferir({ ...BOM, corpo: NOTICIA.texto }, NOTICIA).join();
+  assert.match(erros, /trecho copiado/);
+  assert.match(erros, /faltou o link/);
+});

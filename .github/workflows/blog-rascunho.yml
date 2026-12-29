@@ -1,0 +1,79 @@
+# Escreve um rascunho de notícia para o blog e abre um PR. NADA é publicado
+# aqui: o texto só vai ao ar quando o PR é aceito.
+#
+# Precisa de:
+#   - secret GROQ_API_KEY (Settings › Secrets and variables › Actions), de
+#     preferência uma chave só do blog;
+#   - Settings › Actions › General › "Allow GitHub Actions to create and approve
+#     pull requests" ligado.
+#
+# PR aberto pelo GITHUB_TOKEN não dispara o workflow Testes. Por isso os testes
+# e o build rodam aqui, antes de abrir o PR.
+name: Rascunho do blog
+
+on:
+  schedule:
+    - cron: "17 10 * * 1,4" # segundas e quintas, 7h17 em Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: blog-rascunho
+  cancel-in-progress: false
+
+jobs:
+  rascunho:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # Inclui os recusados: assunto descartado não volta.
+      - name: Listar rascunhos anteriores
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr list --state all --limit 500 --json headRefName,body \
+            --jq '.[] | select(.headRefName | startswith("blog/")) | .body' > "$RUNNER_TEMP/prs.txt"
+
+      - name: Escrever o rascunho
+        id: rascunho
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          BLOG_PRS: ${{ runner.temp }}/prs.txt
+          BLOG_PR_CORPO: ${{ runner.temp }}/pr.md
+        run: node blog/rascunho.mjs
+
+      - name: Testar e gerar o site
+        if: steps.rascunho.outputs.arquivo != ''
+        run: |
+          npm run test:blog
+          npm run build
+
+      # Os valores passam por variáveis de ambiente: o título vem da IA e não
+      # pode ser interpretado pelo shell.
+      - name: Abrir o PR
+        if: steps.rascunho.outputs.arquivo != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARQUIVO: ${{ steps.rascunho.outputs.arquivo }}
+          TITULO: ${{ steps.rascunho.outputs.titulo }}
+          RAMO: blog/${{ steps.rascunho.outputs.data }}-${{ steps.rascunho.outputs.slug }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$RAMO"
+          git add -- "blog/posts/$ARQUIVO"
+          git commit -m "Blog: rascunho de $TITULO"
+          git push origin "$RAMO"
+          gh pr create --base main --head "$RAMO" --title "Blog: $TITULO" --body-file "$RUNNER_TEMP/pr.md"
