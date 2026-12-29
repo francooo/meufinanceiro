@@ -7,11 +7,12 @@
     "dev": "vite",
     "server": "node server/index.js",
     "dev:all": "concurrently -n web,api -c blue,green \"npm:dev\" \"npm:server\"",
-    "build": "vite build",
+    "build": "vite build && node blog/build.mjs",
     "preview": "vite preview",
     "mobile": "npm --prefix mobile run start",
     "mobile:install": "npm --prefix mobile install",
     "test:server": "node --test --test-concurrency=1 server/test/isolation.test.mjs server/test/items.test.mjs server/test/installments.test.mjs server/test/features.test.mjs server/test/installments-sync.test.mjs server/test/shopping.test.mjs server/test/households.test.mjs server/test/reminders.test.mjs server/test/pantry.test.mjs server/test/categories.test.mjs server/test/wallets.test.mjs server/test/list-types.test.mjs server/test/shopping-core.test.mjs server/test/receipts.test.mjs server/test/prices.test.mjs server/test/stores.test.mjs server/test/receipt-core.test.mjs server/test/reminders-core.test.mjs server/test/pantry-core.test.mjs",
+    "test:blog": "node --test blog/test/*.test.mjs",
     "test:assistant": "node --test server/test/assistant.test.mjs"
   },
   "dependencies": {
@@ -31,6 +32,8 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "concurrently": "^9.1.0",
+    "gray-matter": "^4.0.3",
+    "marked": "^18.4.5",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.15",
     "vite": "^5.4.11"
