@@ -4,10 +4,10 @@ resumo: >-
   A partir de 1º de julho de 2027, o Banco Central impõe maior transparência e
   controle ao oferecer crédito durante pagamentos por Pix, exigindo autorização
   prévia e período de espera.
-categoria: mercado-de-acoes
+categoria: organizacao-financeira
 formato: noticia
 data: '2026-12-29'
-chamada: geral
+chamada: dividas
 fontes:
   - titulo: >-
       Banco Central amplia proteção ao consumidor em empréstimos pelo Pix
@@ -31,7 +31,7 @@ Os bancos deverão criar um espaço dentro do app chamado "Empréstimo no Pix", 
 ## Cobranças híbridas e pagamentos duplicados
 Para evitar a duplicidade de pagamentos em contas que aceitam Pix ou boleto, os aplicativos precisarão exibir informações mais claras sobre o status da cobrança, inclusive quando a opção Pix não estiver mais disponível.
 
-## Pix Automático em contas‑salário
-O uso do Pix Automático em contas‑salário passará a exigir autorização prévia do titular, que poderá gerenciar limites e autorizações concedidas.
+## Pix Automático em contas-salário
+As regras também tratam do Pix Automático, usado em pagamentos recorrentes, nas contas-salário. Ele dependerá de autorização prévia do titular, que poderá acompanhar os pagamentos e administrar limites e autorizações.
 
 Essas mudanças, divulgadas pela Agência Brasil, buscam dar ao consumidor maior controle e informação sobre suas decisões financeiras. [Fonte: Agência Brasil](https://agenciabrasil.ebc.com.br/economia/noticia/2026-12/banco-central-amplia-protecao-ao-consumidor-em-emprestimos-pelo-pix)
