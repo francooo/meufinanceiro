@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { lerPost } from "../lib.mjs";
-import { FONTES, candidatas, conferir, corpoDoPr, lerFeed, rascunhar } from "../rascunho.mjs";
+import { FONTES, candidatas, chamarGroq, conferir, corpoDoPr, lerFeed, rascunhar } from "../rascunho.mjs";
 
 const AGORA = new Date("2026-12-29T12:00:00Z");
 const URL_N = "https://agenciabrasil.ebc.com.br/economia/noticia/2026-12/inflacao";
@@ -74,9 +74,9 @@ for (const [nome, mudanca, esperado] of [
   ["título com quebra de linha", { titulo: "Oi\nslug=outro" }, /uma linha/],
   ["resposta vazia", { titulo: undefined, corpo: undefined }, /falta "titulo"/],
 ]) {
-  test(`recusa depois de duas tentativas: ${nome}`, async () => {
+  test(`recusa depois de todas as tentativas: ${nome}`, async () => {
     const ruim = { ...BOM, ...mudanca };
-    await assert.rejects(rodar(iaFalsa({ escolha: 0 }, ruim, ruim)), esperado);
+    await assert.rejects(rodar(iaFalsa({ escolha: 0 }, ruim, ruim, ruim, ruim)), esperado);
   });
 }
 
@@ -84,4 +84,33 @@ test("trecho copiado e falta de link são recusados", () => {
   const erros = conferir({ ...BOM, corpo: NOTICIA.texto }, NOTICIA).join();
   assert.match(erros, /trecho copiado/);
   assert.match(erros, /faltou o link/);
+});
+
+test("cópia: aponta todos os trechos, inteiros, e a conversa não cresce", async () => {
+  const a = "um dois três quatro cinco seis sete oito nove dez onze doze treze catorze";
+  const b = "maçã pera uva figo caqui kiwi manga limão coco amora jaca romã";
+  const n = { ...NOTICIA, texto: `${a}. Meio diferente. ${b}. ${NOTICIA.texto}` };
+  const ruim = { ...BOM, corpo: `${CORPO} ${a}. Outra coisa. ${b}.` };
+  const erros = conferir(ruim, n);
+  assert.deepEqual(erros, [a, b].map((s) => `trecho copiado da notícia: "${s}"`));
+  const ia = iaFalsa({ escolha: 0 }, ruim, ruim, ruim, BOM);
+  assert.ok(await rodar(ia, { noticias: [n] }));
+  assert.deepEqual(ia.chamadas.slice(1).map((c) => c.length), [2, 4, 4, 4]);
+});
+
+test("se a IA esquecer o link, o crédito entra pelo código", async () => {
+  const r = await rodar(iaFalsa({ escolha: 0 }, { ...BOM, corpo: CORPO.replace(`[Agência Brasil](${URL_N})`, "Agência Brasil") }));
+  assert.ok(r.conteudo.includes(`Com informações de [Agência Brasil](${URL_N}).`));
+});
+
+test("limite da Groq: usa o reserva, espera e desiste no fim", async (t) => {
+  const antes = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "teste";
+  t.after(() => { if (antes === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = antes; });
+  const cheio = () => new Response("limite", { status: 429, headers: { "retry-after": "0" } });
+  const fila = [cheio(), cheio(), Response.json({ choices: [{ message: { content: "{}" } }] })];
+  const f = t.mock.method(globalThis, "fetch", async () => fila.shift() ?? cheio());
+  assert.equal(await chamarGroq([]), "{}");
+  assert.equal(f.mock.callCount(), 3);
+  await assert.rejects(chamarGroq([]), /HTTP 429/);
 });
