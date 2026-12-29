@@ -163,8 +163,8 @@ ${regras}
 Formato: responda só com JSON, com os campos
 - "titulo": até 90 caracteres, diferente do original
 - "resumo": até 200 caracteres
-- "categoria": ${Object.keys(CATEGORIAS).join(" ou ")}
-- "chamada": ${Object.keys(CHAMADAS).join(", ")} (use "geral" em textos sobre investimentos)
+- "categoria": ${Object.keys(CATEGORIAS).join(" ou ")}. Use mercado-de-acoes só para bolsa, empresas e investimentos; crédito, dívidas, Pix, contas, renda e preços são organizacao-financeira
+- "chamada": ${Object.keys(CHAMADAS).join(", ")} (use "dividas" em textos sobre crédito e "geral" em textos sobre investimentos)
 - "corpo": Markdown, com subtítulos "##", sem HTML, sem imagens e com um único link, para a url da notícia, no trecho que cita a fonte
 Escreva com as suas palavras e em outra ordem: ${TRECHO} palavras seguidas iguais às da notícia fazem o texto ser recusado.
 Isso vale também para falas e trechos entre aspas: conte o que foi dito, sem citar a frase.
