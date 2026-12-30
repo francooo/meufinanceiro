@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CATEGORIAS, CHAMADAS, carregarPosts, lerPost } from "../lib.mjs";
 import { gerar } from "../build.mjs";
-import { SITE } from "../paginas.mjs";
+import { APP, SITE } from "../paginas.mjs";
 
 const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FONTE = "https://exemplo.gov.br/noticia";
@@ -95,7 +95,7 @@ test("site publicado: páginas, SEO e ligação com a página de vendas", () => 
   for (const c of Object.keys(CATEGORIAS)) rotas.set(`/blog/${c}/`, await ler(`blog/${c}/index.html`));
   for (const p of posts) rotas.set(`/blog/${p.slug}/`, await ler(`blog/${p.slug}/index.html`));
 
-  const estaticos = new Set(["/", "/blog/feed.xml", "/blog/blog.css", "/blog/menu.js"]);
+  const estaticos = new Set(["/blog/feed.xml", "/blog/blog.css", "/blog/menu.js"]);
   for (const [rota, html] of rotas) {
     assert.ok(html.includes(`<link rel="canonical" href="${SITE}${rota}">`), rota);
     assert.equal(html.match(/<h1/g).length, 1, `${rota}: um h1`);
@@ -123,4 +123,27 @@ test("site publicado: páginas, SEO e ligação com a página de vendas", () => 
   for (const rota of rotas.keys()) assert.ok(mapa.includes(`<loc>${SITE}${rota}</loc>`), rota);
   assert.match(await ler("robots.txt"), /Sitemap: https/);
   assert.equal((await ler("blog/feed.xml")).match(/<item>/g).length, posts.length);
+}));
+
+test("domínio: www mostra vendas e blog, app mostra o aplicativo", () => comPasta(async (dir) => {
+  const { redirects } = JSON.parse(await readFile(path.join(RAIZ, "vercel.json"), "utf8"));
+  const www = new URL(SITE).host, app = new URL(APP).host;
+  const doHost = (h) => redirects.filter((r) => r.has?.some((c) => c.type === "host" && c.value === h));
+  assert.deepEqual(doHost(www).map((r) => [r.source, r.destination]), [["/", "/vendas/"]]);
+  for (const h of [app, "meufinanceiro-v2.vercel.app"]) {
+    const [regra, ...resto] = doHost(h);
+    assert.equal(resto.length, 0, h);
+    const re = new RegExp(`^${regra.source}$`);
+    // o app de Android usa /api neste endereço: a API e a raiz não podem ser desviadas
+    for (const rota of ["/", "/api/expenses", "/assets/index.js"]) assert.ok(!re.test(rota), `${h}${rota}`);
+    assert.equal("/blog/o-que-e-uma-acao/".replace(re, regra.destination), `${SITE}/blog/o-que-e-uma-acao/`);
+  }
+  // na www a raiz é a página de vendas: "/" não serve de link para o aplicativo
+  await gerar({ saida: dir });
+  const paginas = [await readFile(path.join(RAIZ, "public/vendas/index.html"), "utf8"), await readFile(path.join(dir, "blog/index.html"), "utf8")];
+  for (const html of paginas) {
+    assert.ok(!html.includes('href="/"'));
+    assert.ok(html.includes(`href="${APP}/"`));
+    assert.ok(!html.includes("vercel.app"));
+  }
 }));
