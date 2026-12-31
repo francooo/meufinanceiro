@@ -31,6 +31,8 @@ const MAX_CANDIDATAS = 25;
 const MAX_TEXTO = 7000;
 const TENTATIVAS = 4;
 const TRECHO = 12; // palavras seguidas iguais às da notícia que já contam como cópia
+const SEMELHANTE = 0.4; // medido em notícias reais: mesmo assunto deu 0,45 ou mais; assunto diferente, até 0,36
+const DIAS_ASSUNTO = 15; // depois disso o assunto pode voltar: Selic e inflação têm notícia nova todo mês
 
 export const FONTES = [
   { nome: "Agência Brasil", host: "agenciabrasil.ebc.com.br", url: () => "https://agenciabrasil.ebc.com.br/rss/economia/feed.xml" },
@@ -94,14 +96,38 @@ async function buscarNoticias(agora) {
   return listas.flatMap((l) => l.itens);
 }
 
-/** Recentes, sem repetição e ainda não usadas em texto ou PR (mesmo recusado). */
-export function candidatas(noticias, { agora, publicadas, prs }) {
+/* Quanto dois textos falam das mesmas coisas, de 0 a 1 (cosseno das palavras). */
+const vocabulario = (s) => {
+  const v = new Map();
+  for (const p of s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().match(/[a-z]{5,}/g) ?? []) {
+    const raiz = p.slice(0, 7);
+    v.set(raiz, (v.get(raiz) ?? 0) + 1);
+  }
+  return v;
+};
+export function semelhanca(a, b) {
+  const [x, y] = [vocabulario(a), vocabulario(b)];
+  const norma = (v) => Math.hypot(...v.values());
+  let soma = 0;
+  for (const [p, n] of x) soma += n * (y.get(p) ?? 0);
+  return soma / (norma(x) * norma(y) || 1);
+}
+
+/** Recentes, sem repetição e ainda não usadas em texto ou PR (mesmo recusado).
+ *  `textos`: notícias publicadas. O mesmo fato sai em mais de um site, então
+ *  comparar só o endereço não basta. */
+export function candidatas(noticias, { agora, publicadas, prs, textos = [] }) {
   const desde = +agora - DIAS * 864e5;
   const vistas = new Set(publicadas);
   return noticias
     .filter((n) => +n.data >= desde && +n.data <= +agora + 864e5)
     .sort((a, b) => b.data - a.data)
     .filter((n) => !vistas.has(n.url) && !prs.includes(n.url) && vistas.add(n.url))
+    .filter((n) => {
+      const igual = textos.find((t) => semelhanca(`${n.titulo} ${n.texto}`, t) >= SEMELHANTE);
+      if (igual) console.log(`Assunto já publicado, fora da lista: ${n.titulo}`);
+      return !igual;
+    })
     .slice(0, MAX_CANDIDATAS);
 }
 
@@ -165,7 +191,7 @@ Formato: responda só com JSON, com os campos
 - "resumo": até 200 caracteres
 - "categoria": ${Object.keys(CATEGORIAS).join(" ou ")}. Use mercado-de-acoes só para bolsa, empresas e investimentos; crédito, dívidas, Pix, contas, renda e preços são organizacao-financeira
 - "chamada": ${Object.keys(CHAMADAS).join(", ")} (use "dividas" em textos sobre crédito e "geral" em textos sobre investimentos)
-- "corpo": Markdown, com subtítulos "##", sem HTML, sem imagens e com um único link, para a url da notícia, no trecho que cita a fonte
+- "corpo": Markdown, com subtítulos "##", sem HTML, sem imagens e sem links: o link da fonte entra sozinho no fim. Não convide o leitor a acessar documentos ou páginas
 Escreva com as suas palavras e em outra ordem: ${TRECHO} palavras seguidas iguais às da notícia fazem o texto ser recusado.
 Isso vale também para falas e trechos entre aspas: conte o que foi dito, sem citar a frase.
 Copie os números exatamente como estão na notícia e não calcule números novos.`;
@@ -203,16 +229,21 @@ export function conferir(rascunho, noticia) {
   });
   for (const [a, b] of copiados) erros.push(`trecho copiado da notícia: "${p.slice(a, b).join(" ")}"`);
 
+  if (rascunho.categoria === "mercado-de-acoes" && !INVESTIMENTO.test(original)) {
+    erros.push("a notícia não fala de bolsa nem de investimentos: a categoria é organizacao-financeira");
+  }
   if (!corpoTemLink(rascunho.corpo, noticia.url)) erros.push("faltou o link para a notícia no texto");
   if (palavras(corpo).length < 120) erros.push("texto curto demais");
   return erros;
 }
+const INVESTIMENTO = /investi|ibovespa|\bb3\b|acionista|dividendos|selic/i;
 const corpoTemLink = (corpo, url) => String(corpo ?? "").includes(`](${url})`);
 
-/* O crédito à fonte não pode depender da IA: se ela esquecer, o código põe. */
+/* O link da fonte é sempre do código. Quando a IA escolhia o texto do link, ele
+   chegou a prometer um documento e abrir a notícia. */
 const comCredito = (corpo, n) => {
-  const s = String(corpo ?? "").trim();
-  return !s || corpoTemLink(s, n.url) ? s : `${s}\n\nCom informações de [${n.fonte}](${n.url}).`;
+  const s = String(corpo ?? "").replaceAll(`](${n.url})`, "]()").replace(/\[([^\[\]]*)\]\(\)/g, "$1").trim();
+  return !s ? s : `${s}\n\nCom informações de [${n.fonte}](${n.url}).`;
 };
 
 const slugificar = (s) => {
@@ -227,6 +258,9 @@ const hojeBrasil = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/
 export async function rascunhar({ noticias, publicados, prs = "", regras, agora = new Date(), ia = chamarGroq }) {
   const lista = candidatas(noticias, {
     agora, prs, publicadas: publicados.flatMap((p) => p.fontes.map((f) => f.url)),
+    /* Só notícias recentes: um guia sobre dívidas não impede uma notícia sobre dívidas. */
+    textos: publicados.filter((p) => p.formato === "noticia" && Date.parse(p.data) >= +agora - DIAS_ASSUNTO * 864e5)
+      .map((p) => `${p.titulo} ${p.resumo} ${p.corpo}`),
   });
   if (!lista.length) return null;
   const noticia = await escolher(lista, publicados, ia);

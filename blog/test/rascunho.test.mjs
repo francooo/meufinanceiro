@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { lerPost } from "../lib.mjs";
-import { FONTES, candidatas, chamarGroq, conferir, corpoDoPr, lerFeed, rascunhar } from "../rascunho.mjs";
+import { FONTES, candidatas, chamarGroq, conferir, corpoDoPr, lerFeed, rascunhar, semelhanca } from "../rascunho.mjs";
 
 const AGORA = new Date("2026-12-29T12:00:00Z");
 const URL_N = "https://agenciabrasil.ebc.com.br/economia/noticia/2026-12/inflacao";
@@ -38,6 +38,28 @@ test("descarta notícia velha, já publicada, repetida ou com PR", () => {
   assert.equal(candidatas([{ ...NOTICIA, data: new Date("2026-12-01") }], base).length, 0);
   assert.equal(candidatas([NOTICIA], { ...base, publicadas: [URL_N] }).length, 0);
   assert.equal(candidatas([NOTICIA], { ...base, prs: `Fonte: ${URL_N}\n` }).length, 0);
+});
+
+test("descarta o mesmo assunto vindo de outra fonte, mas não por causa de um guia", async () => {
+  const pix = "O Banco Central definiu regras para a oferta de empréstimo durante o pagamento por Pix, com autorização prévia do cliente, custo total e alertas de endividamento.";
+  const outra = "Banco Central publica manual do Pix: oferta de empréstimo no pagamento exige autorização do cliente, custo total informado e alertas sobre endividamento.";
+  assert.ok(semelhanca(pix, outra) >= 0.4);
+  assert.ok(semelhanca(pix, NOTICIA.texto) < 0.4);
+  const n = { ...NOTICIA, titulo: "Pix", texto: outra };
+  const post = { slug: "x", titulo: "Pix", resumo: "Pix", corpo: pix, formato: "noticia", data: "2026-12-20", fontes: [] };
+  const ia = iaFalsa({ escolha: null }, { escolha: null });
+  assert.equal(await rodar(ia, { noticias: [n], publicados: [post] }), null);
+  assert.equal(ia.chamadas.length, 0);
+  assert.equal(await rodar(ia, { noticias: [n], publicados: [{ ...post, formato: "guia" }] }), null);
+  assert.equal(ia.chamadas.length, 1);
+  assert.equal(await rodar(ia, { noticias: [n], publicados: [{ ...post, data: "2026-11-20" }] }), null);
+  assert.equal(ia.chamadas.length, 2, "assunto antigo pode voltar");
+});
+
+test("mercado de ações só vale para notícia de investimento", () => {
+  const r = { ...BOM, categoria: "mercado-de-acoes" };
+  assert.match(conferir(r, NOTICIA).join(), /categoria é organizacao-financeira/);
+  assert.deepEqual(conferir(r, { ...NOTICIA, texto: `${NOTICIA.texto} Investidores acompanham.` }), []);
 });
 
 test("rascunho bom vira um arquivo que passa na validação do blog", async () => {
@@ -98,7 +120,10 @@ test("cópia: aponta todos os trechos, inteiros, e a conversa não cresce", asyn
   assert.deepEqual(ia.chamadas.slice(1).map((c) => c.length), [2, 4, 4, 4]);
 });
 
-test("se a IA esquecer o link, o crédito entra pelo código", async () => {
+test("o link da fonte é sempre do código, uma vez só", async () => {
+  const doc = await rodar(iaFalsa({ escolha: 0 }, { ...BOM, corpo: `${CORPO} Veja a [norma completa](${URL_N}).` }));
+  assert.ok(doc.conteudo.includes("Veja a norma completa."));
+  assert.equal(doc.conteudo.split(`](${URL_N})`).length, 2);
   const r = await rodar(iaFalsa({ escolha: 0 }, { ...BOM, corpo: CORPO.replace(`[Agência Brasil](${URL_N})`, "Agência Brasil") }));
   assert.ok(r.conteudo.includes(`Com informações de [Agência Brasil](${URL_N}).`));
 });
