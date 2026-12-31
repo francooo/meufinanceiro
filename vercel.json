@@ -1,4 +1,12 @@
 {
+  "schedules": {
+    "blog-rascunho": {
+      "schedule": "0 7,9 * * 1,4",
+      "timezone": "America/Sao_Paulo",
+      "path": "/api/blog-disparo",
+      "requestMethod": "GET"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",

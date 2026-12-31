@@ -11,13 +11,19 @@
 # e o build rodam aqui, antes de abrir o PR.
 name: Rascunho do blog
 
+# Quem dispara, às segundas e quintas, é a Vercel (vercel.json chama
+# api/blog-disparo.js às 7h e às 9h). O horário daqui é reserva, porque o GitHub
+# atrasa ou pula execuções. Se o texto do dia já existe, o job "checar" para.
 on:
   schedule:
-    # Segundas e quintas, 7h17, 10h17, 13h17 e 16h17 em Brasília. O GitHub atrasa
-    # ou pula horários; os seguintes são reserva e param no job "checar" se o
-    # texto do dia já existe.
+    # 7h17, 10h17, 13h17 e 16h17 em Brasília.
     - cron: "17 10,13,16,19 * * 1,4"
   workflow_dispatch:
+    inputs:
+      automatico:
+        description: Só escrever se ainda não houver texto de hoje
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -34,15 +40,15 @@ jobs:
     outputs:
       escrever: ${{ steps.hoje.outputs.escrever }}
     steps:
-      # Rodar à mão sempre escreve. PR fechado também conta como texto do dia.
+      # Rodar à mão sempre escreve, a menos que "automatico" esteja marcado. PR fechado também conta como texto do dia.
       - id: hoje
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          EVENTO: ${{ github.event_name }}
+          AUTOMATICO: ${{ github.event_name == 'schedule' || inputs.automatico }}
         run: |
           escrever=true
-          if [ "$EVENTO" = schedule ]; then
+          if [ "$AUTOMATICO" = true ]; then
             hoje="blog/$(TZ=America/Sao_Paulo date +%F)-"
             prs=$(gh pr list --state all --limit 100 --json headRefName --jq '.[].headRefName')
             ramos=$(gh api "repos/$GH_REPO/git/matching-refs/heads/$hoje" --jq '.[].ref')
