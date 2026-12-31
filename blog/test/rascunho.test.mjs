@@ -121,9 +121,10 @@ test("cópia: aponta todos os trechos, inteiros, e a conversa não cresce", asyn
 });
 
 test("o link da fonte é sempre do código, uma vez só", async () => {
-  const doc = await rodar(iaFalsa({ escolha: 0 }, { ...BOM, corpo: `${CORPO} Veja a [norma completa](${URL_N}).` }));
+  const doc = await rodar(iaFalsa({ escolha: 0 }, { ...BOM, corpo: `${CORPO} Veja a [norma completa](${URL_N}).\n\nFonte: ${URL_N}` }));
   assert.ok(doc.conteudo.includes("Veja a norma completa."));
   assert.equal(doc.conteudo.split(`](${URL_N})`).length, 2);
+  assert.ok(!/^Fonte:/m.test(doc.conteudo));
   const r = await rodar(iaFalsa({ escolha: 0 }, { ...BOM, corpo: CORPO.replace(`[Agência Brasil](${URL_N})`, "Agência Brasil") }));
   assert.ok(r.conteudo.includes(`Com informações de [Agência Brasil](${URL_N}).`));
 });
