@@ -13,7 +13,10 @@ name: Rascunho do blog
 
 on:
   schedule:
-    - cron: "17 10 * * 1,4" # segundas e quintas, 7h17 em Brasília
+    # Segundas e quintas, 7h17, 10h17, 13h17 e 16h17 em Brasília. O GitHub atrasa
+    # ou pula horários; os seguintes são reserva e param no job "checar" se o
+    # texto do dia já existe.
+    - cron: "17 10,13,16,19 * * 1,4"
   workflow_dispatch:
 
 permissions:
@@ -25,7 +28,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      escrever: ${{ steps.hoje.outputs.escrever }}
+    steps:
+      # Rodar à mão sempre escreve. PR fechado também conta como texto do dia.
+      - id: hoje
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          escrever=true
+          if [ "$EVENTO" = schedule ]; then
+            hoje="blog/$(TZ=America/Sao_Paulo date +%F)-"
+            prs=$(gh pr list --state all --limit 100 --json headRefName --jq '.[].headRefName')
+            ramos=$(gh api "repos/$GH_REPO/git/matching-refs/heads/$hoje" --jq '.[].ref')
+            if [ -n "$ramos" ] || grep -q "^$hoje" <<< "$prs"; then
+              escrever=false
+              echo "::notice::Já existe texto de hoje. Nada a fazer."
+            fi
+          fi
+          echo "escrever=$escrever" >> "$GITHUB_OUTPUT"
+
   rascunho:
+    needs: checar
+    if: needs.checar.outputs.escrever == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

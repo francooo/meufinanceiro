@@ -194,6 +194,7 @@ Formato: responda só com JSON, com os campos
 - "corpo": Markdown, com subtítulos "##", sem HTML, sem imagens e sem links: o link da fonte entra sozinho no fim. Não convide o leitor a acessar documentos ou páginas
 Escreva com as suas palavras e em outra ordem: ${TRECHO} palavras seguidas iguais às da notícia fazem o texto ser recusado.
 Isso vale também para falas e trechos entre aspas: conte o que foi dito, sem citar a frase.
+Não omita condições que limitam quem é atendido: faixa, prazo, data de início e de onde vem o dinheiro. Se a regra vale só para parte dos casos, diga isso já no resumo.
 Copie os números exatamente como estão na notícia e não calcule números novos.`;
 
 /* ---------- conferência ---------- */
@@ -242,7 +243,9 @@ const corpoTemLink = (corpo, url) => String(corpo ?? "").includes(`](${url})`);
 /* O link da fonte é sempre do código. Quando a IA escolhia o texto do link, ele
    chegou a prometer um documento e abrir a notícia. */
 const comCredito = (corpo, n) => {
-  const s = String(corpo ?? "").replaceAll(`](${n.url})`, "]()").replace(/\[([^\[\]]*)\]\(\)/g, "$1").trim();
+  const s = String(corpo ?? "").replaceAll(`](${n.url})`, "]()").replace(/\[([^\[\]]*)\]\(\)/g, "$1")
+    /* E a linha "Fonte: https://..." solta, que repetiria o crédito. */
+    .split("\n").filter((l) => !(l.includes(n.url) && /^[\W_]*(fonte)?[\W_]*$/i.test(l.replaceAll(n.url, "")))).join("\n").trim();
   return !s ? s : `${s}\n\nCom informações de [${n.fonte}](${n.url}).`;
 };
 
